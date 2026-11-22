@@ -71,9 +71,9 @@ def load_synthetic(seed=0):
 # ---------------------------------------------------------------- reservoir
 class Reservoir:
     """x_t = (1-a) x_{t-1} + a * tanh(W_in u_t + W x_{t-1}); W and W_in are random and FIXED."""
-    def __init__(self, n_in, n_units, spectral_radius=0.5, input_scale=1.0,
+    def __init__(self, n_in, n_units, spectral_radius=0.9, input_scale=1.0,
                  leak=0.5, density=0.1, seed=0):
-        rng = np.random.default_rng(seed)
+        rng = np.random.default_rng(seed) ##
         self.W_in = rng.uniform(-input_scale, input_scale, size=(n_units, n_in))
         while True:   # small reservoirs can come out all zeros, so redraw until W is usable
             W = rng.normal(size=(n_units, n_units)) * (rng.random((n_units, n_units)) < density)
@@ -81,12 +81,12 @@ class Reservoir:
             if radius > 1e-6:
                 break
         self.W = W * (spectral_radius / radius)      # rescale so the echo-state property holds
-        self.leak, self.n = leak, n_units
+        self.leak, self.n = leak, n_units ##
 
     def features(self, seq):
         x = np.zeros(self.n); states = []
         for u in seq:
-            x = (1 - self.leak) * x + self.leak * np.tanh(self.W_in @ u + self.W @ x)
+            x = (1 - self.leak) * x + self.leak * np.tanh(self.W_in @ u + self.W @ x) # ***** the update line
             states.append(x)
         S = np.array(states)
         return np.concatenate([S.mean(0), S[-1]])    # average state + final state
@@ -100,15 +100,15 @@ def scale_apply(seqs, lo, hi):
     return [2 * (s - lo) / (hi - lo + 1e-9) - 1 for s in seqs]
 
 
-def raw_features(seq):
-    """Baseline with NO reservoir: just average + final frame of the raw coefficients."""
-    return np.concatenate([seq.mean(0), seq[-1]])
+def raw_features(seq):                                                                             # BASELINE ##
+    """Baseline with NO reservoir: just average + final frame of the raw coefficients."""        # BASELINE
+    return np.concatenate([seq.mean(0), seq[-1]])                                             # BASELINE ##
 
 
-def accuracy(Ftr, ytr, Fte, yte):
-    clf = RidgeClassifierCV(alphas=np.logspace(-4, 3, 15))   # the only trained part
+def accuracy(Ftr, ytr, Fte, yte):  ##
+    clf = RidgeClassifierCV(alphas=np.logspace(-4, 3, 15))   # the only trained part / the readout *******
     clf.fit(Ftr, ytr)
-    return (clf.predict(Fte) == yte).mean()
+    return (clf.predict(Fte) == yte).mean() ##
 
 
 # ---------------------------------------------------------------- experiments
@@ -118,17 +118,17 @@ def main():
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--noise", action="store_true", help="stretch goal: noisy reservoir")
     args = ap.parse_args()
+        # BASELINE
+    Xtr, ytr, Xte, yte = load_synthetic() if args.synthetic else load_real()        # BASELINE
+    if args.synthetic:        # BASELINE
+        print("*** SYNTHETIC DATA: pipeline check only, do NOT report these numbers ***")        # BASELINE
+    lo, hi = scale_fit(Xtr)        # BASELINE
+    Xtr, Xte = scale_apply(Xtr, lo, hi), scale_apply(Xte, lo, hi)        # BASELINE
+    n_in = Xtr[0].shape[1]        # BASELINE
 
-    Xtr, ytr, Xte, yte = load_synthetic() if args.synthetic else load_real()
-    if args.synthetic:
-        print("*** SYNTHETIC DATA: pipeline check only, do NOT report these numbers ***")
-    lo, hi = scale_fit(Xtr)
-    Xtr, Xte = scale_apply(Xtr, lo, hi), scale_apply(Xte, lo, hi)
-    n_in = Xtr[0].shape[1]
-
-    base = accuracy(np.array([raw_features(s) for s in Xtr]), ytr,
-                    np.array([raw_features(s) for s in Xte]), yte)
-    print(f"\nBaseline, no reservoir (linear readout on raw features): {base:.1%}")
+    base = accuracy(np.array([raw_features(s) for s in Xtr]), ytr,        # BASELINE ##
+                    np.array([raw_features(s) for s in Xte]), yte)        # BASELINE
+    print(f"\nBaseline, no reservoir (linear readout on raw features): {base:.1%}")            # BASELINE ##
 
     sizes = [10, 50, 100, 300, 1000]
     rows = []
