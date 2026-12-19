@@ -3,141 +3,424 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Run a Brainoware-style reservoir computing experiment in your browser: simulated neurons, a trained readout, and the real Japanese Vowels speaker dataset.">
+<meta name="description" content="An independent software rebuild of the reservoir computing method behind Brainoware: simulated neurons, a trained readout, the Japanese Vowels speaker dataset, and an experiment you can run and check in your browser.">
 <title>Brainoware Reservoir Lab</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<div class="wrap">
 
 <header class="bar">
-  <a class="brand" href="#top"><i></i>Brainoware Reservoir Lab</a>
-  <nav aria-label="Sections">
-    <a href="#terminal">Terminal</a><a href="#results">Results</a><a href="#inspector">Inspector</a><a href="#how">How it works</a><a href="#repo">Run it yourself</a>
+  <a class="brand" href="#top">Brainoware Reservoir Lab</a>
+  <nav aria-label="Sections" id="nav">
+    <a href="#idea">The idea</a><a href="#demo">Demo</a><a href="#experiment">Experiment</a><a href="#findings">Findings</a><a href="#inside">Inside</a><a href="#validation">Validation</a>
   </nav>
 </header>
 
-<main id="top">
-<section class="hero">
-  <div class="eyebrow">TKS Build 1 · Biological computing</div>
-  <h1>A brain-organoid experiment, <em>rebuilt in your browser.</em></h1>
-  <p>In 2023 a team grew a brain organoid on a chip and used it to recognise speakers. I rebuilt the computing method with simulated neurons. This page runs that experiment live, on the real dataset, on your own device.</p>
-</section>
-
-<section id="terminal" aria-label="Experiment terminal">
-  <div class="term">
-    <div class="term-head">
-      <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
-      <div class="title">reservoir-lab: ~/brainoware-build</div>
-      <span id="badge" class="badge warn">data: not loaded</span>
-    </div>
-    <div class="term-body" id="out" role="log" aria-label="Terminal output" tabindex="0"></div>
-    <div class="prompt-row">
-      <label for="cmd">reservoir@lab:~$</label>
-      <input id="cmd" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Type a command, or type help">
-    </div>
-    <div class="chips" id="chips">
-      <button class="chip" data-cmd="load" type="button">Load data</button>
-      <button class="chip" data-cmd="baseline" type="button">baseline</button>
-      <button class="chip primary" data-cmd="run" type="button">run experiment</button>
-      <button class="chip" data-cmd="run quick" type="button">run quick</button>
-      <button class="chip" data-cmd="noise" type="button">noise test</button>
-      <button class="chip" data-cmd="help" type="button">help</button>
-      <button class="chip stop" data-cmd="stop" type="button">stop</button>
+<main>
+<!-- ============================================================ 1. the project -->
+<section class="hero" id="top">
+  <div class="hero-text">
+    <p class="kicker">An independent research build</p>
+    <h1>Brainoware, rebuilt with simulated neurons</h1>
+    <p class="lede">In 2023, researchers connected a small clump of living brain tissue to a chip and used its responses to help a computer recognise who was speaking. I rebuilt the computing method behind that experiment in software, with simulated neurons instead of living ones.</p>
+    <p class="lede">This page lets you watch it work, run the experiment yourself, look inside the network, and check that the browser gets exactly the same answers as my Python code.</p>
+    <div class="ctas">
+      <a class="btn primary" href="#idea">How it works</a>
+      <a class="btn" href="#experiment">Run the experiment</a>
     </div>
   </div>
-  <p class="hint">Everything runs in your browser; nothing is uploaded. Try <code>set radius 0.5</code> then <code>run</code> to change one setting and rerun.</p>
+  <figure class="hero-art">
+    <svg id="heroArt" viewBox="0 0 640 400" role="img" aria-label="Left: a living brain organoid on an electrode array, used by Brainoware. Right: a network of simulated neurons, used in this rebuild. Both play the same role."></svg>
+    <figcaption>
+      <span><i class="dot bio"></i><b>Brainoware (Cai et al., 2023).</b> A living brain organoid on an electrode array.</span>
+      <span><i class="dot sim"></i><b>This project.</b> 10 to 1,000 simulated neurons, in Python and in your browser.</span>
+    </figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ 2. the idea -->
+<section class="band" id="idea">
+  <div class="head">
+    <h2>The idea: a fixed network does the mixing, only a simple guesser learns</h2>
+    <p>The task: 9 men each said the same vowel sound many times. Given a new recording, which of the 9 said it? The system has four parts, and only one of them is ever trained.</p>
+  </div>
+  <ol class="flow4" id="flow4">
+    <li>
+      <svg viewBox="0 0 120 70" aria-hidden="true" class="ico" data-ico="wave"></svg>
+      <h3>Sound in</h3>
+      <p>Each recording arrives as 12 numbers per moment, describing the shape of the sound.</p>
+    </li>
+    <li class="sim">
+      <svg viewBox="0 0 120 70" aria-hidden="true" class="ico" data-ico="net"></svg>
+      <h3>Reservoir <em>never trained</em></h3>
+      <p>A web of randomly connected neurons. The sound makes activity ripple through it, and different voices leave different ripples.</p>
+      <p class="where"><span class="tag bio">Brainoware</span> living organoid <span class="tag sim">Here</span> simulated</p>
+    </li>
+    <li class="train">
+      <svg viewBox="0 0 120 70" aria-hidden="true" class="ico" data-ico="bars"></svg>
+      <h3>Readout <em>trained</em></h3>
+      <p>A simple guesser that learns which ripple pattern belongs to which speaker. This is the only part that learns.</p>
+    </li>
+    <li>
+      <svg viewBox="0 0 120 70" aria-hidden="true" class="ico" data-ico="tag"></svg>
+      <h3>Speaker guess</h3>
+      <p>The readout gives each of the 9 speakers a score. The highest score is the guess.</p>
+    </li>
+  </ol>
+  <div class="why">
+    <p><b>Why would this work?</b> A recording is a short, changing signal. The reservoir keeps an echo of what it heard a moment ago and mixes the 12 numbers into hundreds of new combinations, so patterns that were hard to separate become easier for a simple guesser. Brainoware’s question was whether living tissue could play that mixing role. My question was whether I could rebuild the method faithfully and measure what the reservoir adds.</p>
+    <p><b>The baseline.</b> To know whether the reservoir helps at all, the same guesser is also trained on the raw 12 numbers, with no reservoir. If the reservoir doesn’t beat that, it adds nothing.</p>
+  </div>
+  <details class="more">
+    <summary>The technical version</summary>
+    <div class="more-body">
+      <p>This is <b>reservoir computing</b>, here in the form of an <b>echo state network</b>. Every simulated neuron has an activity level between −1 and 1. At each moment, each neuron adds up the incoming sound and the activity of the neurons connected to it (the <b>recurrent connections</b>), squashes the total with tanh, and blends it with its previous value:</p>
+      <pre>x = (1 - leak) * x + leak * tanh(W_in @ u + W @ x)</pre>
+      <dl class="terms">
+        <dt>u</dt><dd>the 12 sound numbers at this moment (LPC cepstrum coefficients from the UCI Japanese Vowels dataset), scaled to between −1 and 1 using the training data only.</dd>
+        <dt>W_in, W</dt><dd>how sound pushes on each neuron, and how neurons push on each other. Both are random, about 10% of neuron pairs are connected, and neither is ever changed.</dd>
+        <dt>Spectral radius</dt><dd>how strongly activity keeps circulating in the network. W is rescaled so its largest eigenvalue has this size (0.5 in my build). Too high and activity can run away; too low and the network forgets almost at once.</dd>
+        <dt>Leak</dt><dd>how much of its old value each neuron keeps at each step (0.5 here).</dd>
+        <dt>Summary</dt><dd>recordings have different lengths, so each becomes the average activity of every neuron plus its final activity: 2 numbers per neuron.</dd>
+        <dt>Ridge classifier</dt><dd>the readout: a linear model with a penalty that stops it overfitting. It picks the strength of that penalty itself, by leave-one-out error on the 270 training recordings. It never sees the 370 test recordings until it is scored.</dd>
+      </dl>
+    </div>
+  </details>
+</section>
+
+<!-- ============================================================ 3. demo -->
+<section class="band alt" id="demo">
+  <div class="head">
+    <h2>Watch one recording go through</h2>
+    <p>This is a real test recording the readout has never seen, passing through a 100-neuron reservoir. It is seed 0 from my Python build, which gets 367 of 370 test recordings right.</p>
+  </div>
+  <div class="demo">
+    <div class="watch">
+      <h3>What to watch</h3>
+      <ul>
+        <li><b>Left:</b> the recording, one column per moment. The black line moves through it.</li>
+        <li><b>Middle:</b> the neurons respond. Solid dots are pushed up, pale dots are pushed down. The connections never change; only the activity does.</li>
+        <li><b>Right:</b> the readout’s score for each speaker, recomputed at every moment. Watch one speaker pull ahead as more of the sound arrives. The dot marks the real speaker.</li>
+      </ul>
+      <p class="note">There is no audio to play: the dataset stores each recording as 12 numbers per moment rather than as sound, so you watch it instead of hearing it.</p>
+    </div>
+    <figure class="stage" aria-label="Live demo: a recording passes through the reservoir and the readout guesses the speaker">
+      <div class="stage-top">
+        <label for="dSpk">Speaker</label>
+        <select id="dSpk"><option value="-1">Any speaker</option></select>
+        <button class="btn small" id="dPlay" type="button">Play another</button>
+      </div>
+      <div class="flow">
+        <div class="col">
+          <div class="cap">Sound in</div>
+          <canvas id="dIn" aria-label="The 12 sound numbers of the recording over time"></canvas>
+        </div>
+        <div class="col grow">
+          <div class="cap">Reservoir, 100 neurons</div>
+          <canvas id="dNet" aria-label="The reservoir's neurons responding as the recording plays"></canvas>
+        </div>
+        <div class="col">
+          <div class="cap">Readout score</div>
+          <div class="bars" id="dBars"></div>
+        </div>
+      </div>
+      <figcaption id="dCap" role="status">Loading the dataset…</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============================================================ 4. experiment -->
+<section class="band" id="experiment">
+  <div class="head">
+    <h2>Run the experiment yourself</h2>
+    <p>Each run builds fresh random reservoirs, trains a readout on each one with the 270 training recordings, and scores it on the 370 test recordings. It also trains the no-reservoir baseline. Everything runs on your device; nothing is uploaded. The chart is drawn only from the run you start.</p>
+  </div>
+
+  <div class="lab">
+    <form class="controls" id="ctl" autocomplete="off">
+      <fieldset>
+        <legend>What to test</legend>
+        <div class="seg" role="radiogroup" aria-label="Experiment type">
+          <button type="button" role="radio" id="kSize" aria-checked="true">Reservoir size</button>
+          <button type="button" role="radio" id="kNoise" aria-checked="false">Noise</button>
+        </div>
+        <p class="hint" id="kHint">Compare networks with different numbers of neurons.</p>
+      </fieldset>
+
+      <fieldset id="fsSizes">
+        <legend>Reservoir sizes <span class="hint-inline">neurons</span></legend>
+        <div class="pills" id="sizes"></div>
+        <p class="hint">More neurons give the readout more patterns to work with. 1,000-neuron reservoirs take a few seconds each.</p>
+      </fieldset>
+
+      <fieldset id="fsNoise" hidden>
+        <legend>Noise levels <span class="hint-inline">at <output id="nUnitsO">300</output> neurons</span></legend>
+        <div class="pills" id="sigmas"></div>
+        <p class="hint">Random jitter added to every neuron at every moment, a crude stand-in for a messy living network.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend><label for="rho">Spectral radius</label> <output id="rhoO">0.5</output></legend>
+        <input type="range" id="rho" min="0.1" max="1.5" step="0.1" value="0.5">
+        <p class="hint">How strongly activity keeps circulating through the network. 0.5 is my build; 0.9 is the other value I ran in Python.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend><label for="seeds">Random reservoirs per setting</label> <output id="seedsO">5</output></legend>
+        <input type="range" id="seeds" min="1" max="10" step="1" value="5">
+        <p class="hint">Each seed is a different random wiring. More seeds show how much luck matters.</p>
+      </fieldset>
+
+      <details class="adv">
+        <summary>More settings</summary>
+        <fieldset>
+          <legend><label for="leak">Leak</label> <output id="leakO">0.5</output></legend>
+          <input type="range" id="leak" min="0.1" max="1" step="0.1" value="0.5">
+          <p class="hint">How quickly each neuron lets go of its old value.</p>
+        </fieldset>
+        <fieldset>
+          <legend><label for="density">Connection density</label> <output id="densityO">0.1</output></legend>
+          <input type="range" id="density" min="0.02" max="0.5" step="0.02" value="0.1">
+          <p class="hint">The share of neuron pairs that are connected.</p>
+        </fieldset>
+        <fieldset>
+          <legend><label for="nUnits">Neurons in the noise test</label> <output id="nUnitsO2">300</output></legend>
+          <input type="range" id="nUnits" min="10" max="1000" step="10" value="300">
+        </fieldset>
+      </details>
+
+      <div class="run">
+        <button class="btn primary" id="runBtn" type="button">Run experiment</button>
+        <button class="btn" id="stopBtn" type="button" hidden>Stop</button>
+        <button class="btn quiet" id="resetBtn" type="button">Reset to my build</button>
+      </div>
+      <p class="hint" id="estimate"></p>
+    </form>
+
+    <div class="output">
+      <div class="runhead">
+        <div>
+          <h3 id="runTitle">No run yet</h3>
+          <p class="cfg" id="runCfg">Choose settings and press Run experiment.</p>
+        </div>
+        <label class="prev" id="prevWrap" hidden><input type="checkbox" id="prevChk"> Show previous run</label>
+      </div>
+      <div class="progress" id="prog" hidden><div id="progBar"></div></div>
+      <div id="liveChart" class="chartbox"></div>
+      <div class="statrow" id="liveStats"></div>
+      <div class="check" id="liveCheck" hidden></div>
+
+      <div class="term">
+        <div class="term-head">
+          <span>Terminal: the same run, as text</span>
+          <span id="badge" class="badge warn">data: loading</span>
+        </div>
+        <div class="term-body" id="out" role="log" aria-label="Terminal output" tabindex="0"></div>
+        <div class="prompt-row">
+          <label for="cmd">$</label>
+          <input id="cmd" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="type help, or try: set radius 0.9" aria-label="Type a command, or type help">
+        </div>
+      </div>
+    </div>
+  </div>
   <input id="file" type="file" multiple accept=".train,.test,.zip,.txt" hidden>
 </section>
 
-<section class="block" id="results">
-  <div class="eyebrow">Live results</div>
-  <h2>What your run found</h2>
-  <div class="banner" id="synthBanner" role="status">You are looking at SYNTHETIC data, made up only to check that the pipeline runs. Do not report these numbers.</div>
-  <div class="stats" id="stats"></div>
-  <div class="grid2">
-    <div class="panel"><h3>Accuracy vs reservoir size</h3><div id="chart"></div></div>
-    <div class="panel"><h3>Accuracy as noise grows <span class="muted" style="font-weight:400">(noise test)</span></h3><div id="nchart"></div></div>
+<!-- ============================================================ 5. findings -->
+<section class="band alt" id="findings">
+  <div class="head">
+    <h2>What the results show</h2>
+    <p>These are the results of my Python build: 5 random reservoirs for every setting, each scored on the same 370 test recordings. They are stored reference results, not runs from this page, so they stay the same however you use the experiment above.</p>
   </div>
-  <div class="panel tablewrap"><table><thead><tr><th>Setup</th><th>Test accuracy</th><th>Spread over seeds</th><th>Seeds</th></tr></thead><tbody id="rows"></tbody></table></div>
-  <div class="row-actions"><button class="btn" id="dl" type="button">Download CSV</button><span class="muted" style="font-size:.88rem" id="cfgline"></span></div>
-  <p class="muted" style="font-size:.9rem">These numbers come from this browser run. My article’s numbers come from the Python script in <code>experiment/</code>. Both use the same method but draw different random reservoirs, so expect similar results, not identical ones.</p>
+
+  <div class="finding lead">
+    <div class="big">
+      <div><b>97.8%</b><span>no reservoir<br>362 of 370 right</span></div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div><b class="g">99.3%</b><span>1,000 simulated neurons<br>about 367 of 370 right</span></div>
+    </div>
+    <div>
+      <h3>The reservoir helps, a little</h3>
+      <p>The simple guesser alone is already very good on this data, so there was not much room to improve. The reservoir closed most of the remaining gap: it gets about 5 more of the 370 test recordings right. Every one of the 20 reservoirs with 50 or more neurons beat the baseline, so the gain is small but consistent, not luck.</p>
+    </div>
+  </div>
+
+  <div class="finding">
+    <div class="fig">
+      <div class="figbar">
+        <span>Accuracy by reservoir size, my Python build</span>
+        <div class="seg small" role="group" aria-label="Spectral radius">
+          <button type="button" id="fr05" aria-pressed="true">radius 0.5</button>
+          <button type="button" id="fr09" aria-pressed="false">radius 0.9</button>
+          <button type="button" id="frBoth" aria-pressed="false">both</button>
+        </div>
+      </div>
+      <div id="refChart" class="chartbox"></div>
+    </div>
+    <div class="ftext">
+      <h3>Size matters up to about 50 neurons</h3>
+      <p>With 10 neurons the reservoir is worse than no reservoir at all (92.7%). From 50 neurons up it levels off around 99%. Past 100, extra neurons add almost nothing on this task.</p>
+      <h3>Small reservoirs are a lottery</h3>
+      <p>Each dot is one random wiring. At 10 neurons the five seeds ranged from 86.5% to 96.2%, so the result depended on luck. At 1,000 neurons all five landed within 0.3 points of each other.</p>
+      <h3>Spectral radius barely mattered</h3>
+      <p>Switch between 0.5 and 0.9. The averages move by less than a point, inside the seed-to-seed spread, so I can’t claim either is better here.</p>
+    </div>
+  </div>
+
+  <div class="finding">
+    <div class="fig">
+      <div class="figbar"><span>Accuracy as noise is added inside a 300-neuron reservoir, my Python build, radius 0.5</span></div>
+      <div id="refNoise" class="chartbox"></div>
+    </div>
+    <div class="ftext">
+      <h3>Small noise is harmless, large noise hurts</h3>
+      <p>A living network is noisy, so I added random jitter to every neuron. Up to a noise level of 0.1 accuracy stayed around 99%. At 0.3 it fell to 96.4%, below the no-reservoir baseline. This is a crude stand-in for biology, not a model of it.</p>
+    </div>
+  </div>
+
+  <div class="takeaway">
+    <h3>What this demonstrates, and what it doesn’t</h3>
+    <p>It shows the method works as described: a fixed, untrained, randomly wired network plus a trained linear readout can identify speakers, and it does slightly better than the readout alone. It does not show anything about living neurons, and my accuracy can’t be compared with Brainoware’s, because the data and setup are different.</p>
+  </div>
 </section>
 
-<section class="block insp" id="inspector">
-  <div class="eyebrow">Inspector</div>
-  <h2>See what the reservoir does to a recording</h2>
-  <p>Pick two recordings. Each coloured row is one simulated neuron over time; blue means pushed up, coral means pushed down. Different speakers leave different patterns, and the readout learns to tell them apart.</p>
-  <div class="panel insp-controls">
+<!-- ============================================================ 6. inside -->
+<section class="band" id="inside">
+  <div class="head">
+    <h2>Look inside the reservoir</h2>
+    <p>Pick two recordings and compare them. The connections are the same for both; only the sound differs. The patterns of activity are what the readout learns to tell apart.</p>
+  </div>
+  <div class="insp-bar">
     <div class="ctl"><label for="inN">Neurons <output id="inNo"></output></label><input id="inN" type="range" min="10" max="300" step="10" value="80"></div>
-    <div class="ctl"><button class="btn" id="inSeed" type="button">New random reservoir</button></div>
-    <div class="ctl" id="inSource" style="font-size:.85rem;color:var(--muted)"></div>
+    <button class="btn small" id="inSeed" type="button">New random wiring</button>
+    <p class="hint" id="inSource"></p>
   </div>
-  <div class="grid2">
-    <div class="panel"><h3>Recording A</h3>
-      <div class="insp-controls"><div class="ctl"><label for="aS">Speaker</label><select id="aS"></select></div><div class="ctl"><label for="aR">Recording <output id="aRo"></output></label><input id="aR" type="range" min="1" max="30" value="1"></div></div>
-      <div class="cap" id="aCap"></div><div class="cap">the 12 sound numbers over time</div><canvas id="aIn"></canvas>
-      <div class="cap">reservoir activity, one row per neuron</div><canvas id="aMap"></canvas>
-      <div class="cap">average state, one cell per neuron</div><canvas id="aAvg"></canvas></div>
-    <div class="panel"><h3>Recording B</h3>
-      <div class="insp-controls"><div class="ctl"><label for="bS">Speaker</label><select id="bS"></select></div><div class="ctl"><label for="bR">Recording <output id="bRo"></output></label><input id="bR" type="range" min="1" max="30" value="1"></div></div>
-      <div class="cap" id="bCap"></div><div class="cap">the 12 sound numbers over time</div><canvas id="bIn"></canvas>
-      <div class="cap">reservoir activity, one row per neuron</div><canvas id="bMap"></canvas>
-      <div class="cap">average state, one cell per neuron</div><canvas id="bAvg"></canvas></div>
+  <div class="pair">
+    <div class="rec" id="recA">
+      <div class="rec-top">
+        <h3>Recording A</h3>
+        <div class="ctl"><label for="aS">Speaker</label><select id="aS"></select></div>
+        <div class="ctl"><label for="aR">Recording <output id="aRo"></output></label><input id="aR" type="range" min="1" max="30" value="1"></div>
+      </div>
+      <p class="cap" id="aCap"></p>
+      <p class="cap">Sound in: the 12 numbers over time</p><canvas id="aIn"></canvas>
+      <p class="cap">Reservoir activity: one row per neuron, time left to right</p><canvas id="aMap"></canvas>
+      <p class="cap">Average state, then final state: the 2 numbers per neuron the readout sees</p><canvas id="aAvg"></canvas><canvas id="aFin"></canvas>
+      <p class="cap">Readout scores for this recording</p><div class="mini" id="aOut"></div>
+    </div>
+    <div class="rec" id="recB">
+      <div class="rec-top">
+        <h3>Recording B</h3>
+        <div class="ctl"><label for="bS">Speaker</label><select id="bS"></select></div>
+        <div class="ctl"><label for="bR">Recording <output id="bRo"></output></label><input id="bR" type="range" min="1" max="30" value="1"></div>
+      </div>
+      <p class="cap" id="bCap"></p>
+      <p class="cap">Sound in: the 12 numbers over time</p><canvas id="bIn"></canvas>
+      <p class="cap">Reservoir activity: one row per neuron, time left to right</p><canvas id="bMap"></canvas>
+      <p class="cap">Average state, then final state: the 2 numbers per neuron the readout sees</p><canvas id="bAvg"></canvas><canvas id="bFin"></canvas>
+      <p class="cap">Readout scores for this recording</p><div class="mini" id="bOut"></div>
+    </div>
+  </div>
+  <p class="hint" id="inReadout"></p>
+
+  <div class="impl">
+    <h3>How I built it</h3>
+    <div class="impl-grid">
+      <div><h4>Python experiment</h4><p><code>THEBUILD/brainowareBuild/reservoir_vowels.py</code>. numpy for the reservoir, scikit-learn’s <code>RidgeClassifierCV</code> for the readout. Runs every size and seed, the baseline and the noise test, and saves the results. This is the run behind my article.</p></div>
+      <div><h4>Browser engine</h4><p><code>js/core.js</code> is the same experiment in plain JavaScript with no libraries, run in a Web Worker so the page stays responsive. It includes its own eigenvalue solver for the spectral radius and its own ridge classifier.</p></div>
+      <div><h4>numpy’s random numbers, in JavaScript</h4><p><code>js/nprandom.js</code> rebuilds <code>np.random.default_rng</code>: SeedSequence seeding, the PCG64 generator with 128-bit arithmetic, and numpy’s ziggurat method for normal numbers, using numpy’s own tables. So seed 3 here is the same reservoir as seed 3 in Python.</p></div>
+      <div><h4>Matching scikit-learn</h4><p>The readout follows <code>RidgeClassifierCV</code> step by step: +1/−1 labels, centred data, an unpenalised intercept, leave-one-out error over 15 penalty strengths, the first best one on a tie.</p></div>
+    </div>
   </div>
 </section>
 
-<section class="block" id="how">
-  <div class="eyebrow">How it works</div>
-  <h2>Four boxes, one equation</h2>
-  <div class="pipe">
-    <div class="node"><b>Sound in</b><span>A recording stored as 12 numbers per moment in time.</span></div>
-    <div class="node fixed"><small>Never trained</small><b>Reservoir</b><span>A tangled web of neurons. In Brainoware: a living organoid. Here: simulated.</span></div>
-    <div class="node train"><small>Trained</small><b>Readout</b><span>A ridge classifier that learns which pattern means which speaker.</span></div>
-    <div class="node"><b>Speaker guess</b><span>One of 9 speakers.</span></div>
+<!-- ============================================================ 7. validation + limits -->
+<section class="band alt" id="validation">
+  <div class="head">
+    <h2>Checking the work</h2>
+    <p>A rebuild is only useful if it is faithful. The browser engine was checked against the Python build reservoir by reservoir: the same seed must give the same reservoir, the same chosen penalty and the same number of correct test recordings.</p>
   </div>
-  <pre>x = (1 - leak) * x + leak * tanh(W_in @ u + W @ x)</pre>
-  <p class="muted"><code>x</code> is every neuron’s activity, <code>u</code> is the sound at that moment, <code>W_in</code> is how sound pushes on neurons, and <code>W</code> is how neurons push on each other. Both matrices are random and never change.</p>
-  <div>
-    <details><summary>1. Load and scale the data</summary><p>UCI Japanese Vowels: 9 speakers say the same sound. 270 recordings train the readout; 370 test it. Every channel is rescaled to between -1 and 1 using only training data, so the test set cannot leak in.</p></details>
-    <details><summary>2. Build a random reservoir</summary><p>10% of neurons connect to each other. The connection matrix is rescaled so its spectral radius is 0.9, which keeps activity from exploding. A seed decides which random reservoir you get. If a tiny reservoir comes out with no connections, it is redrawn.</p></details>
-    <details><summary>3. Summarise each recording</summary><p>Recordings have different lengths, so each is summarised as the average reservoir state plus the final state.</p></details>
-    <details><summary>4. Train only the readout</summary><p>A ridge classifier learns from the 270 training summaries. It picks its own regularisation strength by leave-one-out error on training data only. This is the only trained part.</p></details>
-    <details><summary>5. Compare with a baseline</summary><p>The same readout on the raw sound numbers, with no reservoir. If the reservoir does not beat it, it is not adding anything.</p></details>
+  <div class="verify">
+    <div class="vtext">
+      <div class="bignum"><b>102 of 102</b><span>checks match the Python build exactly</span></div>
+      <p>The baseline, 5 sizes × 5 seeds at both spectral radii, and the noise test at both radii, plus the eigenvalue solver against numpy on a 1,000-neuron reservoir. Run them yourself with <code>node tests/check_against_python.js</code>.</p>
+      <p>Or check here. Each square is one reservoir; the grey number is how many test recordings Python got right. Press Reproduce and your browser rebuilds the same reservoir from the same seed and compares.</p>
+      <div class="seg small" role="group" aria-label="Which results">
+        <button type="button" id="vSize" aria-pressed="true">Sizes</button>
+        <button type="button" id="vNoise" aria-pressed="false">Noise</button>
+      </div>
+      <div class="seg small" role="group" aria-label="Spectral radius">
+        <button type="button" id="r05" aria-pressed="true">radius 0.5</button>
+        <button type="button" id="r09" aria-pressed="false">radius 0.9</button>
+      </div>
+      <div class="run">
+        <button class="btn primary" id="repQ" type="button">Quick check</button>
+        <button class="btn" id="rep" type="button">Check all</button>
+        <button class="btn quiet" id="repStop" type="button" hidden>Stop</button>
+      </div>
+      <p class="status" id="repStatus" role="status"></p>
+    </div>
+    <div class="gridwrap"><table class="sgrid" id="grid"></table></div>
   </div>
-  <div class="panel"><h3>What this does not show</h3>
-    <p class="muted" style="margin-top:8px">No living neurons and no electrode array: the reservoir is simulated and fixed. A different dataset from the paper’s 240 clips from eight speakers, so these accuracies cannot be compared with Brainoware’s ~78%. One dataset, one task, one test split. What I rebuilt is the method, not the result.</p></div>
-</section>
 
-<section class="block" id="repo">
-  <div class="eyebrow">Run it yourself</div>
-  <h2>Everything is in this repo</h2>
-<div class="panel"><div class="tree">skxdded.github.io/
-├─ index.html          <em>this page</em>
-├─ css/style.css
-├─ js/
-│  ├─ core.js          <em>the experiment: reservoir, readout</em>
-│  ├─ worker.js        <em>runs it off the main thread</em>
-│  └─ app.js           <em>terminal, charts, inspector</em>
-├─ data/               <em>ae.train and ae.test for this page</em>
-├─ experiment/         <em>clean copy of the Python version</em>
-└─ THEBUILD/           <em>my original build: the run behind my article</em>
-   ├─ brainowareBuild/ <em>the Python script I ran</em>
-   ├─ results.csv
-   └─ accuracy_vs_size.png</div></div>
-  <pre>python THEBUILD\brainowareBuild\reservoir_vowels.py --noise   # Python version
-python -m http.server                  # then open http://localhost:8000</pre>
+  <div class="two">
+    <div>
+      <h3>Brainoware and my rebuild</h3>
+      <div class="tablewrap"><table class="compare">
+        <thead><tr><th></th><th><i class="dot bio"></i>Brainoware (2023)</th><th><i class="dot sim"></i>This rebuild</th></tr></thead>
+        <tbody>
+          <tr><td>Reservoir</td><td>A living brain organoid on an electrode array</td><td>10 to 1,000 simulated neurons</td></tr>
+          <tr><td>Trained part</td><td>Only the readout</td><td>Only the readout</td></tr>
+          <tr><td>Data</td><td>240 clips from 8 speakers</td><td>UCI Japanese Vowels: 640 recordings from 9 speakers (270 train, 370 test)</td></tr>
+          <tr><td>Accuracy</td><td>about 78%</td><td>97.8% without a reservoir, up to 99.3% with one</td></tr>
+        </tbody>
+      </table></div>
+      <p class="hint">The data and setup differ, so the two accuracies cannot be compared. What I rebuilt is the method, not the result.</p>
+    </div>
+    <div>
+      <h3>What this cannot show</h3>
+      <ul class="limits">
+        <li>Nothing here is alive. There are no living neurons and no electrode array.</li>
+        <li>My reservoir is fixed. Brainoware’s organoid changed as it was stimulated, which a fixed simulation doesn’t capture.</li>
+        <li>One dataset, one task, one train/test split, and an easy task: the plain guesser already scores 97.8%.</li>
+        <li>The noise test is a rough stand-in for biological messiness, not a model of it.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="two">
+    <div>
+      <h3>What I built</h3>
+      <ul class="built">
+        <li>A Python reservoir computing experiment on the UCI Japanese Vowels data, with a baseline, 5 reservoir sizes, 5 seeds each, two spectral radii and a noise test.</li>
+        <li>A browser version of the same experiment, with numpy’s PCG64 random generator and scikit-learn’s ridge classifier rebuilt in JavaScript.</li>
+        <li>Reference results and an automated test that checks the browser engine against Python, reservoir by reservoir.</li>
+        <li>This page: a live demo, a runnable experiment, an inspector for the network’s activity, and the checks.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Run it yourself</h3>
+      <pre>git clone https://github.com/skxdded/skxdded.github.io
+pip install numpy scikit-learn matplotlib
+python THEBUILD\brainowareBuild\reservoir_vowels.py --noise
+node tests/check_against_python.js
+python -m http.server     # then open localhost:8000</pre>
+    </div>
+  </div>
 </section>
 </main>
 
 <footer>
-  <p>Sources: Cai et al. (2023), <a href="https://doi.org/10.1038/s41928-023-01069-w" target="_blank" rel="noopener">Brain organoid reservoir computing for artificial intelligence</a>, Nature Electronics · Lukoševičius &amp; Jaeger (2009), Reservoir computing approaches to recurrent neural network training · Dataset: <a href="https://doi.org/10.24432/C5NS47" target="_blank" rel="noopener">Japanese Vowels</a>, UCI Machine Learning Repository. By Moksha Chaudhari, Grade 11, Sinclair Secondary.</p>
+  <div>
+    <p><b>Brainoware Reservoir Lab</b> by Moksha Chaudhari, Grade 11, Sinclair Secondary (TKS).</p>
+    <p>Original research: Cai et al. (2023), <a href="https://doi.org/10.1038/s41928-023-01069-w" target="_blank" rel="noopener">Brain organoid reservoir computing for artificial intelligence</a>, Nature Electronics. Method background: Lukoševičius &amp; Jaeger (2009), Reservoir computing approaches to recurrent neural network training. Data: <a href="https://doi.org/10.24432/C5NS47" target="_blank" rel="noopener">Japanese Vowels</a>, UCI Machine Learning Repository (Kudo, Toyama and Shimbo). Code: <a href="https://github.com/skxdded/skxdded.github.io" target="_blank" rel="noopener">github.com/skxdded/skxdded.github.io</a>. I used Claude, an AI assistant, to help write the code; I ran, debugged and tested it.</p>
+  </div>
 </footer>
-</div>
 
+<script src="js/nprandom.js"></script>
 <script src="js/core.js"></script>
 <script src="js/app.js"></script>
 </body>

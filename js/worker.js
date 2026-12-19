@@ -1,5 +1,5 @@
-/* worker.js: runs the heavy experiment loops off the main thread so the terminal stays responsive. */
-importScripts('core.js');
+/* worker.js: runs the heavy experiment loops off the main thread so the page stays responsive. */
+importScripts('nprandom.js', 'core.js');
 
 var P = null;
 
@@ -10,6 +10,7 @@ self.onmessage = function (e) {
   try {
     if (m.cmd === 'init') {
       P = Core.prep(m.data);
+      Core.setRadii(m.radii);
       emit({ type: 'ready' });
     } else if (!P) {
       emit({ type: 'error', text: 'No data loaded in the worker.' });

@@ -1,131 +1,167 @@
-/* app.js: the terminal, the live charts and the inspector. The experiment itself lives in core.js / worker.js. */
+/* app.js: everything on the page apart from the experiment engine (core.js, run in worker.js).
+   Sections: hero art · live demo · experiment (controls + terminal + live chart, one run object) ·
+   findings (Python reference charts) · inspector · validation grid · navigation. */
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var out = $('out'), inp = $('cmd'), badge = $('badge');
   var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   var clone = function (o) { return JSON.parse(JSON.stringify(o)); };
   var pct = function (x, d) { return (x * 100).toFixed(d == null ? 1 : d) + '%'; };
+  var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
+  var fmtList = function (a) { return a.join(', '); };
 
-  var DEFAULTS = { sizes: [10, 50, 100, 300, 1000], seeds: 5, rho: 0.9, leak: 0.5, density: 0.1, inputScale: 1,
-                   noiseSigmas: [0, 0.01, 0.05, 0.1, 0.3], noiseUnits: 300 };
-  var cfg = clone(DEFAULTS);
-  var data = null;           // raw dataset currently loaded
-  var worker = null, busy = false;
-  var results = fresh();
-  function fresh() { return { base: null, rows: {}, order: [], noise: {}, norder: [], cfg: null, synthetic: false }; }
+  // the settings of my Python build (THEBUILD/brainowareBuild/reservoir_vowels.py)
+  var BUILD = { kind: 'size', sizes: [10, 50, 100, 300, 1000], sigmas: [0, 0.01, 0.05, 0.1, 0.3], seeds: 5,
+                rho: 0.5, leak: 0.5, density: 0.1, noiseUnits: 300, inputScale: 1 };
+  var SIZE_CHOICES = [10, 25, 50, 100, 200, 300, 500, 1000];
+  var SIGMA_CHOICES = [0, 0.01, 0.05, 0.1, 0.2, 0.3, 0.5];
+  var cfg = clone(BUILD); cfg.sizes = [10, 50, 100, 300];   // opens a little faster than the full build
 
-  // ------------------------------------------------------------ terminal output
-  function ln(text, cls) {
-    var d = document.createElement('div');
-    d.className = 'ln' + (cls ? ' ' + cls : '');
-    d.textContent = text;
-    out.appendChild(d); out.scrollTop = out.scrollHeight;
-    return d;
-  }
-  function typeLn(text, cls) {
-    if (reduce) { ln(text, cls); return Promise.resolve(); }
-    var d = ln('', cls), i = 0;
-    return new Promise(function (res) {
-      (function tick() {
-        i = Math.min(text.length, i + 3);
-        d.textContent = text.slice(0, i); out.scrollTop = out.scrollHeight;
-        if (i < text.length) requestAnimationFrame(tick); else res();
-      })();
-    });
-  }
-  function echo(cmd) {
-    var d = document.createElement('div'); d.className = 'ln';
-    var p = document.createElement('span'); p.className = 'p'; p.textContent = 'reservoir@lab:~$ ';
-    d.appendChild(p); d.appendChild(document.createTextNode(cmd));
-    out.appendChild(d); out.scrollTop = out.scrollHeight;
-  }
-  function setBadge(text, cls) { badge.textContent = text; badge.className = 'badge ' + cls; }
+  var data = null, P = null, ref = null, worker = null, job = null;
 
-  // ------------------------------------------------------------ worker
+  // ------------------------------------------------------------ colours for canvas (resolved from CSS)
+  var probe = document.createElement('span'); probe.style.display = 'none'; document.body.appendChild(probe);
+  var C = {};
+  function resolve(v) { probe.style.color = 'var(' + v + ')'; var m = getComputedStyle(probe).color.match(/[\d.]+/g) || [128, 128, 128]; return [+m[0], +m[1], +m[2]]; }
+  function readColours() { ['--field', '--field-ink', '--neg', '--green', '--off', '--soft', '--ink', '--bg'].forEach(function (v) { C[v] = resolve(v); }); }
+  function rgba(c, a) { return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + (a == null ? 1 : a) + ')'; }
+  function mix(a, b, t) { return 'rgb(' + Math.round(a[0] + (b[0] - a[0]) * t) + ',' + Math.round(a[1] + (b[1] - a[1]) * t) + ',' + Math.round(a[2] + (b[2] - a[2]) * t) + ')'; }
+  function sized(c, h) {
+    var d = window.devicePixelRatio || 1, w = c.clientWidth || 300;
+    if (h) c.style.height = h + 'px'; else h = c.clientHeight || 200;
+    c.width = Math.round(w * d); c.height = Math.round(h * d);
+    var g = c.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); return { g: g, w: w, h: h };
+  }
+  readColours();
+
+  // ============================================================ hero art + idea icons (static SVG, drawn once)
+  (function art() {
+    var r = Core.rng(11), s = '', i, j;
+    // left: an organoid on an electrode array
+    s += '<defs><radialGradient id="org" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="var(--bio-hi)"/><stop offset="1" stop-color="var(--bio)"/></radialGradient></defs>';
+    s += '<rect x="10" y="40" width="290" height="320" rx="22" fill="var(--chip)"/>';
+    for (i = 0; i < 8; i++) for (j = 0; j < 8; j++) {
+      var ex = 45 + i * 31, ey = 82 + j * 31;
+      s += '<line x1="' + ex + '" y1="' + ey + '" x2="' + ex + '" y2="' + (ey + 10) + '" stroke="var(--trace)" stroke-width="1.5"/><rect x="' + (ex - 4) + '" y="' + (ey - 4) + '" width="8" height="8" rx="2" fill="var(--pad)"/>';
+    }
+    var pts = [], k, n = 26;
+    for (k = 0; k < n; k++) { var a = k / n * Math.PI * 2, rr = 92 + (r() - 0.5) * 22; pts.push([155 + Math.cos(a) * rr, 200 + Math.sin(a) * rr * 0.9]); }
+    var path = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
+    for (k = 0; k < n; k++) { var p0 = pts[k], p1 = pts[(k + 1) % n], mx = (p0[0] + p1[0]) / 2, my = (p0[1] + p1[1]) / 2; path += ' Q' + p0[0].toFixed(1) + ' ' + p0[1].toFixed(1) + ' ' + mx.toFixed(1) + ' ' + my.toFixed(1); }
+    s += '<ellipse cx="160" cy="300" rx="95" ry="14" fill="var(--shadow)"/>';
+    s += '<path d="' + path + 'Z" fill="url(#org)"/>';
+    for (k = 0; k < 70; k++) { var ra = Math.sqrt(r()) * 78, an = r() * Math.PI * 2; s += '<circle cx="' + (155 + Math.cos(an) * ra).toFixed(1) + '" cy="' + (200 + Math.sin(an) * ra * 0.88).toFixed(1) + '" r="' + (2 + r() * 3).toFixed(1) + '" fill="var(--bio-dark)" fill-opacity="' + (0.15 + r() * 0.3).toFixed(2) + '"/>'; }
+    // right: a simulated network
+    s += '<rect x="340" y="40" width="290" height="320" rx="22" fill="var(--field)"/>';
+    var N = [], m = 46;
+    for (k = 0; k < m; k++) { var rad = Math.sqrt((k + 0.5) / m) * 120, ang = k * 2.39996 + (r() - 0.5) * 0.4; N.push([485 + Math.cos(ang) * rad, 200 + Math.sin(ang) * rad]); }
+    for (k = 0; k < m; k++) for (j = 0; j < 3; j++) { var t = Math.floor(r() * m); if (t !== k) s += '<line x1="' + N[k][0].toFixed(1) + '" y1="' + N[k][1].toFixed(1) + '" x2="' + N[t][0].toFixed(1) + '" y2="' + N[t][1].toFixed(1) + '" stroke="var(--field-ink)" stroke-opacity="0.16"/>'; }
+    N.forEach(function (q) { var v = r(); s += '<circle cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="' + (3.5 + v * 4).toFixed(1) + '" fill="' + (v > 0.55 ? 'var(--field-ink)' : 'var(--neg)') + '" stroke="var(--field-ink)" stroke-opacity="0.45"/>'; });
+    // the shared role
+    s += '<g class="role"><rect x="270" y="186" width="100" height="28" rx="14" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/><text x="320" y="205" text-anchor="middle">same role</text></g>';
+    $('heroArt').innerHTML = s;
+
+    var ICO = {
+      wave: function () { var o = ''; for (var c = 0; c < 6; c++) { var d = ''; for (var x = 0; x <= 120; x += 6) d += (x ? 'L' : 'M') + x + ' ' + (10 + c * 10 + Math.sin(x / 14 + c) * 3.5).toFixed(1); o += '<path d="' + d + '" fill="none" stroke="currentColor" stroke-width="1.6" stroke-opacity="' + (0.35 + c * 0.11) + '"/>'; } return o; },
+      net: function () { var q = [[18, 20], [45, 12], [75, 22], [102, 14], [30, 48], [60, 40], [90, 52], [50, 62], [110, 40]], e = [[0, 1], [1, 2], [2, 3], [0, 4], [4, 5], [5, 2], [5, 6], [6, 3], [4, 7], [7, 6], [6, 8], [1, 5], [3, 8]], o = '';
+        e.forEach(function (x) { o += '<line x1="' + q[x[0]][0] + '" y1="' + q[x[0]][1] + '" x2="' + q[x[1]][0] + '" y2="' + q[x[1]][1] + '" stroke="currentColor" stroke-opacity="0.35"/>'; });
+        q.forEach(function (x, i) { o += '<circle cx="' + x[0] + '" cy="' + x[1] + '" r="5" fill="' + (i % 3 ? 'currentColor' : 'var(--bg)') + '" stroke="currentColor"/>'; }); return o; },
+      bars: function () { var w = [40, 62, 100, 30, 52], o = ''; w.forEach(function (x, i) { o += '<rect x="10" y="' + (6 + i * 12) + '" width="' + x + '" height="8" rx="2" fill="currentColor" fill-opacity="' + (i === 2 ? 1 : 0.3) + '"/>'; }); return o; },
+      tag: function () { return '<rect x="14" y="18" width="92" height="34" rx="17" fill="none" stroke="currentColor" stroke-width="2"/><text x="60" y="40" text-anchor="middle" font-size="14" font-weight="700" fill="currentColor">speaker 3</text>'; }
+    };
+    document.querySelectorAll('svg[data-ico]').forEach(function (el) { el.innerHTML = ICO[el.getAttribute('data-ico')](); });
+  })();
+
+  // ============================================================ worker + jobs
+  // One worker. A job is either an experiment run (src 'exp', from the controls or the terminal) or a verification run (src 'verify').
   function startWorker() {
     if (worker) worker.terminate();
     worker = new Worker('js/worker.js');
-    worker.onmessage = onMsg;
-    worker.onerror = function (e) { ln('Worker error: ' + (e.message || 'unknown'), 'err'); setBusy(false); };
-    if (data) worker.postMessage({ cmd: 'init', data: data });
+    worker.onmessage = function (e) { if (job) job.onMsg(e.data); };
+    worker.onerror = function (e) { if (job) job.onMsg({ type: 'error', text: e.message || 'the worker stopped unexpectedly' }); };
+    if (data) worker.postMessage({ cmd: 'init', data: data, radii: ref && ref.radii });
   }
-  function setBusy(b) {
-    busy = b;
-    document.querySelectorAll('#chips .chip').forEach(function (c) {
-      c.disabled = b && c.getAttribute('data-cmd') !== 'stop';
-    });
+  function busy() { return !!job; }
+  function setBusy() {
+    var b = busy(), exp = b && job.src === 'exp', ver = b && job.src === 'verify';
+    $('runBtn').disabled = b; $('stopBtn').hidden = !exp; $('resetBtn').disabled = b;
+    $('rep').disabled = b; $('repQ').disabled = b; $('repStop').hidden = !ver;
+    $('runBtn').textContent = exp ? 'Running…' : 'Run experiment';
   }
-  var prog = null, done = 0, total = 0;
-  function bar(n, t) {
-    var w = 24, f = Math.round(w * n / t);
-    return '[' + '█'.repeat(f) + '░'.repeat(w - f) + '] ' + n + '/' + t;
+  function comparable(c, kind) {
+    return !!(ref && data && !data.synthetic && c.leak === BUILD.leak && c.density === BUILD.density &&
+              c.inputScale === BUILD.inputScale && ref.radius[String(c.rho)] && (kind === 'run' || c.noiseUnits === 300));
   }
-  function onMsg(e) {
-    var m = e.data;
-    if (m.type === 'baseline') {
-      results.base = m;
-      ln('  baseline (no reservoir): ' + pct(m.acc) + '  (' + m.correct + '/' + m.total + ' correct)', 'warn');
-      render();
-    } else if (m.type === 'point') {
-      var r = results.rows[m.n] || (results.rows[m.n] = { accs: [], done: false });
-      r.accs.push(m.acc); done++;
-      ln('  n=' + String(m.n).padEnd(5) + ' seed ' + (m.seed + 1) + '/' + m.seeds + '   acc ' + pct(m.acc) + '  (' + m.correct + '/' + m.total + ')   ' + (m.ms / 1000).toFixed(1) + 's', 'dim');
-      if (prog) prog.textContent = bar(done, total);
-      render();
-    } else if (m.type === 'size_done') {
-      var rr = results.rows[m.n]; rr.done = true; rr.mean = m.mean; rr.std = m.std;
-      ln('→ ' + String(m.n).padEnd(5) + ' neurons: ' + pct(m.mean) + ' ± ' + pct(m.std), 'acc');
-      render();
-    } else if (m.type === 'npoint') {
-      var q = results.noise[m.sigma] || (results.noise[m.sigma] = { accs: [], done: false });
-      q.accs.push(m.acc); done++;
-      if (prog) prog.textContent = bar(done, total);
-      render();
-    } else if (m.type === 'noise_done') {
-      var qq = results.noise[m.sigma]; qq.done = true; qq.mean = m.mean; qq.std = m.std;
-      ln('→ noise ' + String(m.sigma).padEnd(5) + ': ' + pct(m.mean) + ' ± ' + pct(m.std), 'acc');
-      render();
-    } else if (m.type === 'done') {
-      ln('');
-      ln('Done in ' + (m.ms / 1000).toFixed(1) + 's.', 'ok');
-      verdict();
-      setBusy(false);
-    } else if (m.type === 'error') {
-      ln('Error: ' + m.text, 'err'); setBusy(false);
+  function pyAt(kind, rho, key, seed) {
+    if (!ref) return null;
+    var rows = kind === 'run' ? ref.radius[String(rho)] : ref.noise[String(rho)];
+    if (!rows) return null;
+    for (var i = 0; i < rows.length; i++) {
+      if ((kind === 'run' ? rows[i].n : rows[i].sigma) === key) return rows[i].runs[seed] ? rows[i].runs[seed].correct : null;
     }
+    return null;
   }
-  function verdict() {
-    var best = null;
-    results.order.forEach(function (n) { var r = results.rows[n]; if (r && r.done && (!best || r.mean > best.mean)) best = { n: n, mean: r.mean }; });
-    if (results.base && best) {
-      var diff = (best.mean - results.base.acc) * 100;
-      ln('Baseline ' + pct(results.base.acc) + ' · best reservoir ' + pct(best.mean) + ' at n=' + best.n + ' (' + (diff >= 0 ? '+' : '') + diff.toFixed(1) + ' points).');
-      ln('A gap this small can hide inside run-to-run noise, so read the spread, not just the average.', 'dim');
-    }
-    if (results.synthetic) ln('These are SYNTHETIC results: pipeline check only. Do not report them.', 'warn');
+  // Start a job: kind 'run' (sizes) or 'noise'. Returns the run object, or null if it could not start.
+  function startJob(kind, c, src, onMsg) {
+    if (!data) { tLn('The dataset has not loaded yet.', 'warn'); return null; }
+    if (busy()) { tLn('Already running. Type stop to cancel.', 'warn'); return null; }
+    var keys = kind === 'run' ? c.sizes.slice() : c.sigmas.slice();
+    var run = { kind: kind, cfg: c, keys: keys, rows: {}, base: null, cmp: comparable(c, kind), done: 0, total: keys.length * c.seeds,
+                match: 0, miss: 0, t0: Date.now(), status: 'running', err: null, src: src };
+    job = { src: src, run: run, onMsg: function (m) { absorb(run, m); onMsg(run, m); if (m.type === 'done' || m.type === 'error') { job = null; setBusy(); } } };
+    worker.postMessage({ cmd: 'baseline' });
+    worker.postMessage(kind === 'run' ? { cmd: 'experiment', cfg: { sizes: c.sizes, seeds: c.seeds, rho: c.rho, leak: c.leak, density: c.density, inputScale: c.inputScale } }
+                                      : { cmd: 'noise', cfg: { noiseSigmas: c.sigmas, noiseUnits: c.noiseUnits, seeds: c.seeds, rho: c.rho, leak: c.leak, density: c.density, inputScale: c.inputScale } });
+    setBusy();
+    return run;
+  }
+  // fold one worker message into a run object (shared by both kinds of job)
+  function absorb(run, m) {
+    var key, row, py;
+    if (m.type === 'baseline') run.base = m;
+    else if (m.type === 'point' || m.type === 'npoint') {
+      key = m.type === 'point' ? m.n : m.sigma;
+      row = run.rows[key] || (run.rows[key] = { accs: [], correct: [], done: false });
+      row.accs[m.seed] = m.acc; row.correct[m.seed] = m.correct; run.done++;
+      py = run.cmp ? pyAt(run.kind, run.cfg.rho, key, m.seed) : null;
+      m.py = py;
+      if (py != null) { if (py === m.correct) run.match++; else run.miss++; }
+    } else if (m.type === 'size_done' || m.type === 'noise_done') {
+      row = run.rows[m.type === 'size_done' ? m.n : m.sigma]; row.done = true; row.mean = m.mean; row.std = m.std;
+    } else if (m.type === 'done') { run.status = 'done'; run.ms = Date.now() - run.t0; }
+    else if (m.type === 'error') { run.status = 'error'; run.err = m.text; run.ms = Date.now() - run.t0; }
+  }
+  function stopJob() {
+    if (!job) return;
+    var run = job.run; run.status = 'stopped'; run.ms = Date.now() - run.t0;
+    var src = job.src; job = null; startWorker(); setBusy();
+    if (src === 'exp') { tLn('Stopped after ' + run.done + ' of ' + run.total + ' reservoirs.', 'warn'); renderExp(); } else renderVerify();
   }
 
-  // ------------------------------------------------------------ data
+  // ============================================================ data
   function setData(d) {
-    data = d; results = fresh(); results.synthetic = !!d.synthetic;
-    if (d.synthetic) setBadge('data: SYNTHETIC', 'warn'); else setBadge('data: Japanese Vowels ✓', 'ok');
+    data = d; P = Core.prep(d);
+    $('badge').textContent = d.synthetic ? 'data: SYNTHETIC' : 'data: Japanese Vowels'; $('badge').className = 'badge ' + (d.synthetic ? 'warn' : 'ok');
     startWorker();
-    ln('Loaded ' + d.source + ': ' + d.train.length + ' training / ' + d.test.length + ' test recordings, 12 channels, 9 speakers.', d.synthetic ? 'warn' : 'ok');
-    render(); drawInspector();
+    tLn('Loaded ' + d.source + ': ' + d.train.length + ' training / ' + d.test.length + ' test recordings, 12 numbers per moment, 9 speakers.', d.synthetic ? 'warn' : 'ok');
+    tLn('Press Run experiment, or type help.', 'dim');
+    insp.cache = {}; renderExp(); renderVerify(); drawInspector();
+    setTimeout(trainDemo, 30);
+  }
+  async function loadRef() {
+    try { var r = await fetch('data/reference.json'); if (r.ok) { ref = await r.json(); Core.setRadii(ref.radii); } } catch (e) { ref = null; }
   }
   async function tryAutoLoad() {
     try {
       var a = await fetch('data/ae.train'), b = await fetch('data/ae.test');
       if (!a.ok || !b.ok) throw new Error('missing');
       setData(Core.loadUCI(await a.text(), await b.text()));
-      return true;
     } catch (err) {
-      ln('Could not find data/ae.train and data/ae.test.', 'warn');
-      ln('Press "Load data" and choose ae.train and ae.test (or the whole zip) from the Japanese Vowels download.', 'dim');
-      ln('Or type: data synthetic   (made-up data, just to check the pipeline runs)', 'dim');
-      return false;
+      $('badge').textContent = 'data: not loaded';
+      tLn('Could not load data/ae.train and data/ae.test from this address.', 'err');
+      tLn('Open the page from a web server (python -m http.server) or the live site, or type load to pick the files.', 'dim');
+      $('dCap').textContent = 'The dataset could not be loaded here. Open the page from a web server or the live site.';
+      renderExp();
     }
   }
   function loadJSZip() {
@@ -144,8 +180,7 @@
         var f = files[i], nm = f.name.toLowerCase();
         if (nm.slice(-4) === '.zip') {
           await loadJSZip();
-          var z = await window.JSZip.loadAsync(f);
-          var ftr = z.file(/ae\.train$/)[0], fte = z.file(/ae\.test$/)[0];
+          var z = await window.JSZip.loadAsync(f), ftr = z.file(/ae\.train$/)[0], fte = z.file(/ae\.test$/)[0];
           if (!ftr || !fte) throw new Error('That zip does not contain ae.train and ae.test.');
           tr = await ftr.async('string'); te = await fte.async('string');
         } else if (nm.indexOf('train') >= 0) tr = await f.text();
@@ -153,271 +188,566 @@
       }
       if (!tr || !te) throw new Error('Choose both ae.train and ae.test (or the zip).');
       setData(Core.loadUCI(tr, te));
-    } catch (err) { ln('Could not load: ' + err.message, 'err'); }
+    } catch (err) { tLn('Could not load: ' + err.message, 'err'); }
     e.target.value = '';
   });
 
-  // ------------------------------------------------------------ commands
+  // ============================================================ live demo
+  var demo = { R: null, model: null, nodes: null, edges: null, cur: null, raf: 0, ready: false };
+  var spk = $('dSpk');
+  for (var s9 = 0; s9 < 9; s9++) { var op = document.createElement('option'); op.value = s9; op.textContent = 'Speaker ' + (s9 + 1); spk.appendChild(op); }
+  $('dBars').innerHTML = Array.from({ length: 9 }, function (_, k) { return '<div class="r" id="db' + k + '"><span>' + (k + 1) + '</span><div class="t"><div class="f"></div></div></div>'; }).join('');
+
+  function trainDemo() {
+    if (!P || data.synthetic) { $('dCap').textContent = 'The demo needs the real dataset.'; return; }
+    $('dCap').textContent = 'Training the readout on the 270 training recordings…';
+    setTimeout(function () {
+      var R = Core.makeReservoir(100, { rho: 0.5, density: 0.1, inputScale: 1 }, 0);
+      var Ftr = P.train.map(function (s) { return Core.features(R, s, 0.5, 0, null); });
+      var Fte = P.test.map(function (s) { return Core.features(R, s, 0.5, 0, null); });
+      var res = Core.ridgeAccuracy(Ftr, P.ytr, Fte, P.yte);
+      demo.R = R; demo.model = { coef: res.coef, icp: res.icp }; demo.correct = res.correct;
+      var n = R.n, i, p, jr = Core.rng(5);
+      demo.nodes = [];
+      for (i = 0; i < n; i++) { var r = Math.sqrt((i + 0.5) / n) * 0.92, a = i * 2.399963 + (jr() - 0.5) * 0.3; demo.nodes.push([r * Math.cos(a), r * Math.sin(a)]); }
+      var E = [];
+      for (i = 0; i < n; i++) for (p = R.rowptr[i]; p < R.rowptr[i + 1]; p++) if (R.col[p] !== i) E.push([i, R.col[p], Math.abs(R.val[p])]);
+      E.sort(function (u, v) { return v[2] - u[2]; });
+      demo.edges = E.slice(0, 170); demo.emax = demo.edges.length ? demo.edges[0][2] : 1;
+      demo.ready = true;
+      play();
+    }, 20);
+  }
+  function pickTest() {
+    var want = +spk.value, idx = [];
+    for (var i = 0; i < P.yte.length; i++) if (want < 0 || P.yte[i] === want) idx.push(i);
+    var cur = demo.cur ? demo.cur.idx : -1, k;
+    do { k = idx[Math.floor(Math.random() * idx.length)]; } while (idx.length > 1 && k === cur);
+    return k;
+  }
+  function play() {
+    if (!demo.ready) return;
+    cancelAnimationFrame(demo.raf);
+    var idx = pickTest(), seq = P.test[idx], res = Core.features(demo.R, seq, 0.5, 0, null, true), H = res.hist, T = H.length, n = demo.R.n;
+    var sum = new Float64Array(n), scores = [];
+    for (var t = 0; t < T; t++) {
+      var f = new Float64Array(2 * n);
+      for (var i = 0; i < n; i++) { sum[i] += H[t][i]; f[i] = sum[i] / (t + 1); f[n + i] = H[t][i]; }
+      scores.push(Core.readout(demo.model, f));   // the readout's guess if the recording ended at this moment
+    }
+    var truth = P.yte[idx], first = P.yte.indexOf(truth);
+    demo.cur = { idx: idx, seq: seq, H: H, T: T, scores: scores, truth: truth, rec: idx - first + 1, of: Core.TEST_COUNTS[truth] };
+    $('dCap').innerHTML = 'Playing speaker ' + (truth + 1) + ', test recording ' + demo.cur.rec + ' of ' + demo.cur.of + '…';
+    var STEP = 190, t0 = performance.now();
+    function frame(now) {
+      var pos = reduce ? T - 1 : Math.max(0, Math.min(T - 1, (now - t0) / STEP));
+      drawDemo(pos);
+      if (pos < T - 1) demo.raf = requestAnimationFrame(frame); else endDemo();
+    }
+    demo.raf = requestAnimationFrame(frame);
+  }
+  function endDemo() {
+    demo.raf = 0;
+    var c = demo.cur, sc = c.scores[c.T - 1], g = 0;
+    for (var k = 1; k < 9; k++) if (sc[k] > sc[g]) g = k;
+    var ok = g === c.truth;
+    $('dCap').innerHTML = (ok ? '<b>Correct.</b> ' : '<b>A miss.</b> ') + 'Speaker ' + (c.truth + 1) + ' said this (test recording ' + c.rec + ' of ' + c.of + '); the readout guessed speaker ' + (g + 1) + '.' +
+      (ok ? '' : ' This reservoir gets ' + (370 - demo.correct) + ' of the 370 test recordings wrong, and this is one of them.');
+  }
+  function drawDemo(pos) {
+    var c = demo.cur, T = c.T, t0 = Math.floor(pos), t1 = Math.min(T - 1, t0 + 1), fr = pos - t0, n = demo.R.n, i;
+    var ink = C['--field-ink'], neg = C['--neg'];
+    var A = sized($('dNet')), g = A.g, w = A.w, h = A.h, R0 = Math.min(w, h) / 2 - 8, cx = w / 2, cy = h / 2;
+    var x = new Float64Array(n);
+    for (i = 0; i < n; i++) x[i] = c.H[t0][i] * (1 - fr) + c.H[t1][i] * fr;
+    g.beginPath(); g.arc(cx, cy, R0 + 4, 0, Math.PI * 2); g.fillStyle = rgba(ink, 0.05); g.fill();
+    demo.edges.forEach(function (e) {
+      var a = demo.nodes[e[1]], b = demo.nodes[e[0]], act = Math.min(1, Math.abs(x[e[1]]) * 2);
+      g.strokeStyle = rgba(ink, 0.05 + 0.3 * act * e[2] / demo.emax); g.lineWidth = 0.6 + act * 0.9;
+      g.beginPath(); g.moveTo(cx + a[0] * R0, cy + a[1] * R0); g.lineTo(cx + b[0] * R0, cy + b[1] * R0); g.stroke();
+    });
+    for (i = 0; i < n; i++) {
+      var v = Math.max(-1, Math.min(1, x[i] * 1.6)), p = demo.nodes[i], rr = 2.6 + Math.abs(v) * 4.2;
+      g.beginPath(); g.arc(cx + p[0] * R0, cy + p[1] * R0, rr, 0, Math.PI * 2);
+      g.fillStyle = v >= 0 ? rgba(ink, 0.2 + 0.8 * v) : rgba(neg, 0.35 + 0.65 * -v); g.fill();
+      g.strokeStyle = rgba(ink, 0.35); g.lineWidth = 0.8; g.stroke();
+    }
+    var B = sized($('dIn')), gi = B.g, cw = B.w / T, rh = (B.h - 4) / 12;
+    for (var ch = 0; ch < 12; ch++) for (var t = 0; t < T; t++) {
+      var u = c.seq[t][ch];
+      gi.fillStyle = u >= 0 ? rgba(ink, 0.08 + 0.75 * u) : rgba(neg, 0.25 + 0.7 * -u);
+      gi.fillRect(t * cw + 0.5, 2 + ch * rh + 0.5, cw - 1, rh - 1);
+    }
+    gi.fillStyle = rgba(ink, 0.9); gi.fillRect(Math.min(B.w - 2, (pos + 0.5) * cw - 1), 0, 2, B.h);
+    var sc = c.scores[t0], best = 0, k;
+    for (k = 1; k < 9; k++) if (sc[k] > sc[best]) best = k;
+    for (k = 0; k < 9; k++) {
+      var el = $('db' + k), val = Math.max(0, Math.min(1, (sc[k] + 1) / 2));
+      el.querySelector('.f').style.width = (val * 100).toFixed(1) + '%';
+      el.className = 'r' + (k === best ? ' win' : '') + (k === c.truth ? ' truth' : '');
+    }
+  }
+  $('dPlay').addEventListener('click', play);
+  spk.addEventListener('change', play);
+
+  // ============================================================ charts (one SVG function for every chart on the page)
+  // spec: { box, kind: 'size'|'noise', series: [{ label, cls, points: [{k, mean, std}], dots: [{k, y}] }], base, xLabel, aria }
+  function chart(spec) {
+    var box = spec.box, W = Math.max(260, box.clientWidth || 600), H = Math.round(Math.min(360, Math.max(240, W * 0.56)));
+    var Lm = 46, Rm = 14, Tm = 26, Bm = 46, pw = W - Lm - Rm, ph = H - Tm - Bm, pad = 24;
+    var keys = [];
+    spec.series.forEach(function (sr) { sr.points.concat(sr.dots).forEach(function (p) { if (keys.indexOf(p.k) < 0) keys.push(p.k); }); });
+    if (spec.keys) spec.keys.forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); });
+    keys.sort(function (a, b) { return a - b; });
+    var vals = [];
+    if (spec.base != null) vals.push(spec.base);
+    spec.series.forEach(function (sr) { sr.points.forEach(function (p) { vals.push(p.mean - p.std, p.mean); }); sr.dots.forEach(function (d) { vals.push(d.y); }); });
+    if (!vals.length) vals.push(95);
+    var lo = Math.floor(Math.min.apply(null, vals) - 1), hi = 100;
+    if (hi - lo < 6) lo = hi - 6;
+    var Y = function (v) { return Tm + (hi - v) / (hi - lo) * ph; };
+    var logx = spec.kind === 'size' && keys.length && keys[0] > 0;
+    var X = function (k) {
+      var f, i = keys.indexOf(k);
+      if (logx) f = keys.length > 1 ? (Math.log(k) - Math.log(keys[0])) / (Math.log(keys[keys.length - 1]) - Math.log(keys[0])) : 0.5;
+      else f = keys.length > 1 ? i / (keys.length - 1) : 0.5;
+      return Lm + pad + f * (pw - 2 * pad);
+    };
+    var step = hi - lo > 20 ? 5 : hi - lo > 8 ? 2 : 1, s = '';
+    for (var v = Math.ceil(lo / step) * step; v <= hi; v += step)
+      s += '<line x1="' + Lm + '" x2="' + (W - Rm) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" class="grid"/><text x="' + (Lm - 8) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + v + '%</text>';
+    keys.forEach(function (k) { s += '<text x="' + X(k) + '" y="' + (H - Bm + 20) + '" text-anchor="middle">' + k + '</text>'; });
+    s += '<text x="' + (Lm + pw / 2) + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(spec.xLabel) + '</text>';
+    if (spec.base != null) {
+      s += '<line x1="' + Lm + '" x2="' + (W - Rm) + '" y1="' + Y(spec.base) + '" y2="' + Y(spec.base) + '" class="base"/>';
+      s += spec.kind === 'size' ? '<text x="' + (W - Rm) + '" y="' + (Y(spec.base) + 16) + '" text-anchor="end">no reservoir ' + spec.base.toFixed(1) + '%</text>'
+                                : '<text x="' + (Lm + 6) + '" y="' + (Y(spec.base) + 16) + '">no reservoir ' + spec.base.toFixed(1) + '%</text>';
+    }
+    spec.series.forEach(function (sr, si) {
+      sr.dots.forEach(function (d) { s += '<circle cx="' + X(d.k).toFixed(1) + '" cy="' + Y(d.y).toFixed(1) + '" r="3" class="dot ' + sr.cls + '"/>'; });
+      var pts = sr.points.slice().sort(function (a, b) { return a.k - b.k; });
+      if (pts.length > 1) s += '<path d="' + pts.map(function (p, i) { return (i ? 'L' : 'M') + X(p.k).toFixed(1) + ' ' + Y(p.mean).toFixed(1); }).join('') + '" class="line ' + sr.cls + '"/>';
+      pts.forEach(function (p) {
+        var x = X(p.k), a = Y(Math.max(lo, p.mean - p.std)), b = Y(Math.min(hi, p.mean + p.std));
+        s += '<line x1="' + x + '" x2="' + x + '" y1="' + a + '" y2="' + b + '" class="err ' + sr.cls + '"/>';
+        s += '<circle cx="' + x + '" cy="' + Y(p.mean) + '" r="5" class="mean ' + sr.cls + '"><title>' + esc(sr.label + ': ' + p.k + ' → ' + p.mean.toFixed(1) + '% ± ' + p.std.toFixed(1)) + '</title></circle>';
+        if (si === 0) { var ty = Math.min(b, Y(p.mean) - 6) - 6; if (ty < 12) ty = a + 16; s += '<text class="val" x="' + x + '" y="' + ty + '" text-anchor="middle">' + p.mean.toFixed(1) + '</text>'; }
+      });
+    });
+    box.innerHTML = '<svg class="chart" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(spec.aria) + '">' + s + '</svg>' +
+      '<div class="legend">' + spec.series.map(function (sr) { return '<span><i class="' + sr.cls + '"></i>' + esc(sr.label) + '</span>'; }).join('') +
+      (spec.base != null ? '<span><i class="basekey"></i>' + esc(spec.baseLabel || 'No reservoir') + '</span>' : '') + '</div>';
+  }
+  function runSeries(run, label, cls) { // a run object -> one chart series
+    var pts = [], dots = [];
+    run.keys.forEach(function (k) {
+      var r = run.rows[k]; if (!r) return;
+      r.accs.forEach(function (a) { if (a != null) dots.push({ k: k, y: a * 100 }); });
+      if (r.done) pts.push({ k: k, mean: r.mean * 100, std: r.std * 100 });
+    });
+    return { label: label, cls: cls, points: pts, dots: dots };
+  }
+
+  // ============================================================ experiment: settings, terminal and live chart
+  var runs = [];                 // every experiment run this visit, newest last
+  var showPrev = false;
+
+  // ---- controls <-> cfg
+  function pills(box, choices, chosen, fmt) {
+    box.innerHTML = choices.map(function (v) { return '<button type="button" class="pill" data-v="' + v + '" aria-pressed="' + (chosen.indexOf(v) >= 0) + '">' + fmt(v) + '</button>'; }).join('');
+  }
+  function syncControls() {
+    $('kSize').setAttribute('aria-checked', cfg.kind === 'size'); $('kNoise').setAttribute('aria-checked', cfg.kind === 'noise');
+    $('fsSizes').hidden = cfg.kind !== 'size'; $('fsNoise').hidden = cfg.kind !== 'noise';
+    $('kHint').textContent = cfg.kind === 'size' ? 'Compare networks with different numbers of neurons.' : 'Add random jitter inside one network and see how much it can take.';
+    pills($('sizes'), SIZE_CHOICES.concat(cfg.sizes.filter(function (n) { return SIZE_CHOICES.indexOf(n) < 0; })).sort(function (a, b) { return a - b; }), cfg.sizes, function (v) { return v; });
+    pills($('sigmas'), SIGMA_CHOICES.concat(cfg.sigmas.filter(function (n) { return SIGMA_CHOICES.indexOf(n) < 0; })).sort(function (a, b) { return a - b; }), cfg.sigmas, function (v) { return v; });
+    [['rho', 'rhoO'], ['seeds', 'seedsO'], ['leak', 'leakO'], ['density', 'densityO'], ['nUnits', 'nUnitsO2']].forEach(function (p) {
+      var key = p[0] === 'nUnits' ? 'noiseUnits' : p[0]; $(p[0]).value = cfg[key]; $(p[1]).textContent = cfg[key];
+    });
+    $('nUnitsO').textContent = cfg.noiseUnits;
+    estimate();
+  }
+  function estimate() {
+    var per = function (n) { return n <= 100 ? 0.25 : n <= 300 ? 1 : n <= 500 ? 2.2 : 5; }, t = 0, count;
+    if (cfg.kind === 'size') { count = cfg.sizes.length * cfg.seeds; cfg.sizes.forEach(function (n) { t += per(n) * cfg.seeds; }); }
+    else { count = cfg.sigmas.length * cfg.seeds; t = count * per(cfg.noiseUnits) * 1.4; }
+    var cmp = comparable(cfg, cfg.kind === 'size' ? 'run' : 'noise');
+    $('estimate').textContent = count + ' reservoirs, about ' + (t < 60 ? Math.max(2, Math.round(t)) + ' seconds' : Math.round(t / 60) + ' minutes') + ' on a laptop. ' +
+      (cmp ? 'My Python build ran these settings, so the results will be checked against it.' : 'My Python build never ran these settings, so there is nothing to check them against.');
+  }
+  function setting(cmdLine) { tLn(cmdLine, 'cmd'); }   // log a change made with the controls, as the command it equals
+  $('kSize').onclick = function () { cfg.kind = 'size'; syncControls(); setting('$ set test sizes'); };
+  $('kNoise').onclick = function () { cfg.kind = 'noise'; syncControls(); setting('$ set test noise'); };
+  $('sizes').addEventListener('click', function (e) {
+    var b = e.target.closest('.pill'); if (!b) return; var v = +b.getAttribute('data-v'), i = cfg.sizes.indexOf(v);
+    if (i >= 0) { if (cfg.sizes.length === 1) return; cfg.sizes.splice(i, 1); } else { if (cfg.sizes.length >= 8) return; cfg.sizes.push(v); cfg.sizes.sort(function (a, c) { return a - c; }); }
+    syncControls(); setting('$ set units ' + cfg.sizes.join(','));
+  });
+  $('sigmas').addEventListener('click', function (e) {
+    var b = e.target.closest('.pill'); if (!b) return; var v = +b.getAttribute('data-v'), i = cfg.sigmas.indexOf(v);
+    if (i >= 0) { if (cfg.sigmas.length === 1) return; cfg.sigmas.splice(i, 1); } else { cfg.sigmas.push(v); cfg.sigmas.sort(function (a, c) { return a - c; }); }
+    syncControls(); setting('$ set noise ' + cfg.sigmas.join(','));
+  });
+  [['rho', 'rho', 'radius', parseFloat], ['seeds', 'seeds', 'seeds', parseInt], ['leak', 'leak', 'leak', parseFloat], ['density', 'density', 'density', parseFloat], ['nUnits', 'noiseUnits', 'noiseunits', parseInt]].forEach(function (p) {
+    var el = $(p[0]);
+    el.addEventListener('input', function () { cfg[p[1]] = +(p[3](el.value)).toFixed(2); syncControls(); });
+    el.addEventListener('change', function () { setting('$ set ' + p[2] + ' ' + cfg[p[1]]); });
+  });
+  $('runBtn').onclick = function () { exec(cfg.kind === 'size' ? 'run' : 'noise'); };
+  $('stopBtn').onclick = function () { exec('stop'); };
+  $('resetBtn').onclick = function () { exec('reset'); };
+  $('prevChk').onchange = function () { showPrev = this.checked; renderExp(); };
+
+  // ---- running
+  function runExp(kind, c) {
+    var run = startJob(kind, c, 'exp', onExpMsg);
+    if (!run) return;
+    run.id = runs.length + 1; runs.push(run);
+    var what = kind === 'run' ? c.sizes.length + ' sizes (' + fmtList(c.sizes) + ' neurons)' : c.sigmas.length + ' noise levels at ' + c.noiseUnits + ' neurons';
+    tLn('Run ' + run.id + ': ' + what + ' × ' + c.seeds + ' seeds, radius ' + c.rho + ', leak ' + c.leak + ', density ' + c.density, 'bold');
+    if (kind === 'run' && c.sizes.some(function (n) { return n > 300; })) tLn('Reservoirs over 300 neurons take a few seconds each.', 'dim');
+    prog = tLn(bar(0, run.total), 'acc');
+    renderExp();
+  }
+  var prog = null;
+  function onExpMsg(run, m) {
+    if (m.type === 'baseline') tLn('  baseline, no reservoir: ' + pct(m.acc) + '  (' + m.correct + '/' + m.total + ')' + (run.cmp ? (m.correct === ref.baseline.correct ? '   = Python ✓' : '   Python ' + ref.baseline.correct) : ''), 'warn');
+    else if (m.type === 'point' || m.type === 'npoint') {
+      var key = m.type === 'point' ? 'n=' + String(m.n).padEnd(5) : 'noise ' + String(m.sigma).padEnd(5);
+      tLn('  ' + key + ' seed ' + m.seed + '   ' + pct(m.acc) + '  (' + m.correct + '/' + m.total + ')' + (m.py == null ? '' : m.py === m.correct ? '   = Python ✓' : '   Python ' + m.py) + '   ' + (m.ms / 1000).toFixed(1) + 's', 'dim');
+      if (prog) prog.textContent = bar(run.done, run.total);
+    } else if (m.type === 'size_done' || m.type === 'noise_done') {
+      tLn('→ ' + (m.type === 'size_done' ? String(m.n).padEnd(5) + ' neurons' : 'noise ' + String(m.sigma).padEnd(5)) + ': ' + pct(m.mean) + ' ± ' + pct(m.std), 'acc');
+    } else if (m.type === 'done') {
+      tLn('Done in ' + (run.ms / 1000).toFixed(1) + 's. The chart now shows run ' + run.id + '.', 'ok');
+      if (run.match + run.miss) tLn(run.miss ? run.miss + ' reservoir(s) differ from the Python build.' : 'All ' + run.match + ' reservoirs match my Python build exactly.', run.miss ? 'err' : 'ok');
+      if (data.synthetic) tLn('These are SYNTHETIC results: a pipeline check only. Do not report them.', 'warn');
+    } else if (m.type === 'error') tLn('Error: ' + m.text, 'err');
+    renderExp();
+  }
+
+  // ---- rendering the run
+  function cfgText(run) {
+    var c = run.cfg;
+    return (run.kind === 'run' ? 'Sizes ' + fmtList(c.sizes) + ' neurons' : 'Noise ' + fmtList(c.sigmas) + ' at ' + c.noiseUnits + ' neurons') +
+      ' · ' + c.seeds + ' seed' + (c.seeds > 1 ? 's' : '') + ' each · radius ' + c.rho + ' · leak ' + c.leak + ' · density ' + c.density + (data && data.synthetic ? ' · SYNTHETIC data' : '');
+  }
+  function renderExp() {
+    var run = runs[runs.length - 1], box = $('liveChart');
+    var prev = null;
+    for (var i = runs.length - 2; i >= 0; i--) if (runs[i].kind === (run && run.kind) && runs[i].done) { prev = runs[i]; break; }
+    $('prevWrap').hidden = !prev;
+    if (!run) {
+      $('runTitle').textContent = 'No run yet';
+      $('runCfg').textContent = data ? 'Choose settings and press Run experiment. The chart will be drawn from what the run returns.' : 'Waiting for the dataset to load…';
+      box.innerHTML = '<div class="empty"><svg viewBox="0 0 200 90" aria-hidden="true"><path d="M10 80 L190 80 M10 10 L10 80" class="ax"/><path d="M20 60 L60 30 L110 22 L180 20" class="ghost"/></svg><p>Results will appear here after you run the experiment.</p></div>';
+      $('liveStats').innerHTML = ''; $('liveCheck').hidden = true; $('prog').hidden = true; return;
+    }
+    var st = run.status === 'running' ? 'running, ' + run.done + ' of ' + run.total + ' reservoirs' : run.status === 'done' ? 'finished in ' + (run.ms / 1000).toFixed(1) + ' s' : run.status === 'stopped' ? 'stopped after ' + run.done + ' of ' + run.total : 'failed';
+    $('runTitle').textContent = 'Run ' + run.id + ': ' + (run.kind === 'run' ? 'reservoir size' : 'noise') + ', ' + st;
+    $('runCfg').textContent = cfgText(run);
+    $('prog').hidden = run.status !== 'running'; $('progBar').style.width = (run.total ? run.done / run.total * 100 : 0) + '%';
+    if (run.status === 'error') { box.innerHTML = '<div class="empty err"><p>The run failed: ' + esc(run.err) + '</p><p>Nothing is drawn for a failed run. Try again, or reload the page.</p></div>'; $('liveStats').innerHTML = ''; $('liveCheck').hidden = true; return; }
+    if (!run.done && !run.base) { box.innerHTML = '<div class="empty"><p>Building the first reservoir…</p></div>'; }
+    else {
+      var series = [runSeries(run, 'Run ' + run.id + ' (this run)', 's-live')];
+      if (showPrev && prev) series.push(runSeries(prev, 'Run ' + prev.id + ': ' + cfgText(prev), 's-prev'));
+      chart({ box: box, kind: run.kind === 'run' ? 'size' : 'noise', series: series, keys: run.keys, base: run.base ? run.base.acc * 100 : null, baseLabel: 'No reservoir (this run)',
+              xLabel: run.kind === 'run' ? 'reservoir size (neurons)' : 'noise added inside a ' + run.cfg.noiseUnits + '-neuron reservoir', aria: 'Test accuracy from run ' + run.id });
+    }
+    // headline numbers, from this run only
+    var s = '', rows = run.keys.map(function (k) { return { k: k, r: run.rows[k] }; }).filter(function (x) { return x.r && x.r.done; });
+    if (run.base) s += '<div><b>' + pct(run.base.acc) + '</b><span>no reservoir (' + run.base.correct + ' of 370)</span></div>';
+    if (rows.length) {
+      if (run.kind === 'run') {
+        var best = rows.reduce(function (a, x) { return x.r.mean > a.r.mean ? x : a; });
+        s += '<div><b class="g">' + pct(best.r.mean) + '</b><span>best: ' + best.k + ' neurons, ± ' + pct(best.r.std) + ' across seeds</span></div>';
+        if (run.base) { var d = (best.r.mean - run.base.acc) * 100; s += '<div><b>' + (d >= 0 ? '+' : '') + d.toFixed(1) + '</b><span>points ' + (d >= 0 ? 'above' : 'below') + ' the baseline</span></div>'; }
+      } else {
+        var firstR = rows[0], lastR = rows[rows.length - 1];
+        s += '<div><b class="g">' + pct(firstR.r.mean) + '</b><span>at noise ' + firstR.k + '</span></div>';
+        if (rows.length > 1) s += '<div><b>' + pct(lastR.r.mean) + '</b><span>at noise ' + lastR.k + '</span></div>';
+      }
+    }
+    $('liveStats').innerHTML = s;
+    // verification line
+    var ck = $('liveCheck'); ck.hidden = false;
+    if (!run.cmp) ck.innerHTML = '<span class="na">Not checked</span> My Python build never ran these settings, so there is no reference to compare this run with.';
+    else {
+      var checked = run.match + run.miss, extra = run.done > checked ? ' The other ' + (run.done - checked) + ' use sizes or seeds my Python build didn’t run, so they aren’t checked.' : '';
+      if (!checked && run.done) ck.innerHTML = '<span class="na">Not checked</span> None of these sizes or seeds were in my Python build.';
+      else if (!checked) ck.innerHTML = '<span class="na">Checking</span> Each reservoir will be compared with the same seed in my Python build.';
+      else if (run.miss) ck.innerHTML = '<span class="no">' + run.miss + ' differ</span> ' + run.match + ' of ' + checked + ' checked reservoirs match my Python build.' + extra;
+      else ck.innerHTML = '<span class="ok">' + run.match + ' of ' + checked + ' match</span> Each checked reservoir gives exactly the same result as the same seed in my Python build.' + extra;
+    }
+  }
+  new ResizeObserver(function () { if (runs.length) renderExp(); }).observe($('liveChart'));
+
+  // ---- terminal
+  var out = $('out'), inp = $('cmd');
+  function tLn(text, cls) {
+    var d = document.createElement('div'); d.className = 'ln' + (cls ? ' ' + cls : ''); d.textContent = text;
+    out.appendChild(d); out.scrollTop = out.scrollHeight; return d;
+  }
+  function bar(n, t) { var w = 24, f = Math.round(w * n / t); return '[' + '█'.repeat(f) + '░'.repeat(w - f) + '] ' + n + '/' + t; }
   var HELP = [
-    ['help', 'show this list'],
-    ['load', 'load the Japanese Vowels files (ae.train, ae.test)'],
-    ['info', 'describe the loaded dataset'],
-    ['baseline', 'accuracy with no reservoir at all'],
-    ['run', 'full experiment: reservoir sizes x seeds (after a baseline)'],
-    ['run quick', 'smaller, faster version (sizes 10/50/100, 2 seeds)'],
-    ['noise', 'add noise inside the reservoir and watch accuracy drop'],
+    ['run', 'run the size experiment with the current settings'],
+    ['run quick', 'the same, with sizes up to 100 only'],
+    ['noise', 'run the noise experiment with the current settings'],
+    ['baseline', 'the readout alone, with no reservoir'],
+    ['set radius 0.9', 'spectral radius, 0.1 to 1.5'],
+    ['set units 10,50,100', 'reservoir sizes, up to 8, each 2 to 1000'],
+    ['set seeds 3', 'random reservoirs per setting, 1 to 10'],
+    ['set leak 0.5', 'leak, 0.1 to 1'],
+    ['set density 0.1', 'connection density, 0.02 to 0.5'],
+    ['set noise 0,0.1,0.3', 'noise levels for the noise experiment'],
+    ['set noiseunits 300', 'neurons in the noise experiment'],
     ['config', 'show the current settings'],
-    ['set <key> <value>', 'keys: seeds, units (e.g. 10,50,100), radius, leak, density, noiseunits'],
-    ['reset', 'restore default settings'],
-    ['stop', 'cancel a running experiment'],
-    ['export', 'print the results as CSV'],
-    ['data synthetic', 'use made-up data to check the pipeline (never report it)'],
+    ['reset', 'go back to my Python build settings'],
+    ['stop', 'cancel the running experiment'],
+    ['export', 'print the last run as CSV'],
+    ['info', 'describe the dataset'],
+    ['load', 'load ae.train and ae.test from your computer'],
+    ['data synthetic', 'made-up data to test the pipeline (never report it)'],
     ['clear', 'clear the screen']
   ];
-  var NAMES = ['help', 'load', 'info', 'baseline', 'run', 'noise', 'config', 'set', 'reset', 'stop', 'export', 'data', 'clear', 'ls', 'about'];
-
+  var NAMES = ['help', 'run', 'noise', 'baseline', 'set', 'config', 'reset', 'stop', 'export', 'info', 'load', 'data', 'clear'];
   function showConfig() {
-    ln('  units      ' + cfg.sizes.join(', '));
-    ln('  seeds      ' + cfg.seeds);
-    ln('  radius     ' + cfg.rho + '   (spectral radius, connection strength)');
-    ln('  leak       ' + cfg.leak);
-    ln('  density    ' + cfg.density + '   (fraction of neurons connected)');
-    ln('  noise      ' + cfg.noiseSigmas.join(', ') + ' at ' + cfg.noiseUnits + ' units');
-  }
-  function needData() {
-    if (!data) { ln('No data loaded yet. Press "Load data", or type: data synthetic', 'warn'); return true; }
-    return false;
-  }
-  function startRun(kind, quick) {
-    if (needData()) return;
-    if (busy) { ln('Already running. Type stop to cancel.', 'warn'); return; }
-    var c = clone(cfg);
-    if (quick) { c.sizes = [10, 50, 100]; c.seeds = 2; }
-    done = 0;
-    if (kind === 'run') {
-      results = fresh(); results.synthetic = !!data.synthetic; results.cfg = c; results.order = c.sizes.slice();
-      total = c.sizes.length * c.seeds;
-      ln('Running ' + c.sizes.length + ' sizes × ' + c.seeds + ' seeds  (radius ' + c.rho + ', leak ' + c.leak + ', density ' + c.density + ')');
-      if (c.sizes.indexOf(1000) >= 0 && !quick) ln('The 1000-neuron runs are the slow ones. Hang tight.', 'dim');
-      worker.postMessage({ cmd: 'baseline' });
-      prog = ln(bar(0, total), 'acc');
-      worker.postMessage({ cmd: 'experiment', cfg: c });
-    } else {
-      results.noise = {}; results.norder = c.noiseSigmas.slice(); results.cfg = results.cfg || c; results.noiseCfg = c;
-      total = c.noiseSigmas.length * c.seeds;
-      ln('Noise test at ' + c.noiseUnits + ' neurons, ' + c.seeds + ' seeds each. A crude stand-in for a messy living substrate, not a model of biology.');
-      prog = ln(bar(0, total), 'acc');
-      worker.postMessage({ cmd: 'noise', cfg: c });
-    }
-    setBusy(true); render();
+    tLn('  test       ' + (cfg.kind === 'size' ? 'reservoir size' : 'noise'));
+    tLn('  units      ' + fmtList(cfg.sizes));
+    tLn('  noise      ' + fmtList(cfg.sigmas) + ' at ' + cfg.noiseUnits + ' units');
+    tLn('  seeds      ' + cfg.seeds);
+    tLn('  radius     ' + cfg.rho);
+    tLn('  leak       ' + cfg.leak);
+    tLn('  density    ' + cfg.density);
   }
   function exec(line) {
     line = line.trim(); if (!line) return;
-    echo(line);
+    tLn('$ ' + line, 'cmd');
     var a = line.split(/\s+/), c = a[0].toLowerCase(), rest = a.slice(1);
     switch (c) {
-      case 'help': ln('Commands:', 'bold'); HELP.forEach(function (h) { ln('  ' + h[0].padEnd(20) + h[1], 'dim'); }); break;
-      case 'load': ln('Looking for data/ae.train and data/ae.test ...', 'dim');
-        tryAutoLoad().then(function (ok) { if (!ok) $('file').click(); }); break;
-      case 'info':
-        if (needData()) break;
-        ln('  source    ' + data.source); ln('  train     ' + data.train.length + ' recordings (30 per speaker)');
-        ln('  test      ' + data.test.length + ' recordings'); ln('  channels  12 numbers per moment; recordings are 7 to 29 moments long');
-        ln('  task      guess which of 9 speakers made each recording'); break;
-      case 'baseline':
-        if (needData()) break; if (busy) { ln('Already running. Type stop to cancel.', 'warn'); break; }
-        ln('Training the readout on the raw sound numbers (no reservoir) ...', 'dim');
-        setBusy(true); worker.postMessage({ cmd: 'baseline' });
-        var h = function () { if (results.base) { setBusy(false); } else setTimeout(h, 100); }; setTimeout(h, 100); break;
-      case 'run': startRun('run', rest[0] === 'quick' || rest[0] === '--quick'); break;
-      case 'noise': startRun('noise', false); break;
-      case 'config': showConfig(); break;
+      case 'help': HELP.forEach(function (h) { tLn('  ' + h[0].padEnd(22) + h[1], 'dim'); }); break;
+      case 'run': {
+        var rc = clone(cfg);
+        if (rest[0] === 'quick') { rc.sizes = rc.sizes.filter(function (n) { return n <= 100; }); if (!rc.sizes.length) rc.sizes = [10, 50, 100]; }
+        cfg.kind = 'size'; syncControls(); runExp('run', rc); break;
+      }
+      case 'noise': cfg.kind = 'noise'; syncControls(); runExp('noise', clone(cfg)); break;
+      case 'baseline': {
+        if (!P) { tLn('The dataset has not loaded yet.', 'warn'); break; }
+        var b = Core.baseline(P), pyb = ref && !data.synthetic ? ref.baseline.correct : null;
+        tLn('  baseline, no reservoir: ' + pct(b.acc) + '  (' + b.correct + '/' + b.total + ', penalty ' + b.alpha.toPrecision(2) + ')' + (pyb == null ? '' : pyb === b.correct ? '   = Python ✓' : '   Python ' + pyb), 'warn');
+        break;
+      }
       case 'set': setKey(rest); break;
-      case 'reset': cfg = clone(DEFAULTS); ln('Settings restored.', 'ok'); showConfig(); break;
-      case 'stop':
-        if (!busy) { ln('Nothing is running.', 'dim'); break; }
-        startWorker(); setBusy(false); ln('Stopped.', 'warn'); break;
-      case 'export': ln(csv()); break;
+      case 'config': showConfig(); break;
+      case 'reset': cfg = clone(BUILD); syncControls(); tLn('Back to my Python build settings.', 'ok'); break;
+      case 'stop': if (!busy() || job.src !== 'exp') { tLn('Nothing is running here.', 'dim'); break; } stopJob(); break;
+      case 'export': tLn(csv()); break;
+      case 'info':
+        tLn('  UCI Japanese Vowels: 9 men each say the vowel /ae/; 12 LPC cepstrum numbers per moment, 7 to 29 moments per recording', 'dim');
+        tLn('  270 training recordings (30 per speaker), 370 test recordings', 'dim'); break;
+      case 'load': $('file').click(); break;
       case 'data':
-        if (rest[0] === 'synthetic') { ln('Using SYNTHETIC data. It is made up, only to check the pipeline runs. Never report these numbers.', 'warn'); setData(Core.synthetic(7)); }
-        else ln('Usage: data synthetic', 'dim'); break;
+        if (rest[0] === 'synthetic') { tLn('Using SYNTHETIC data: made up, only to check the pipeline runs. Never report these numbers.', 'warn'); setData(Core.synthetic(7)); }
+        else tLn('Usage: data synthetic', 'dim'); break;
       case 'clear': out.innerHTML = ''; break;
-      case 'ls': ln('index.html  css/  js/  data/  experiment/  README.md', 'acc'); break;
-      case 'about': ln('Brainoware Reservoir Lab, by Moksha Chaudhari (Grade 11, Sinclair Secondary).'); ln('A fixed random reservoir plus a trained linear readout, after Cai et al. (2023).', 'dim'); break;
-      default: ln('Command not found: ' + c + '. Type help.', 'err');
+      default: tLn('Unknown command: ' + c + '. Type help.', 'err');
     }
   }
   function setKey(a) {
-    var k = (a[0] || '').toLowerCase(), v = a.slice(1).join(' ').replace(/\s/g, ''), x;
-    function bad(msg) { ln(msg, 'err'); }
-    if (!k || !v) { bad('Usage: set <key> <value>   e.g. set radius 0.5'); return; }
-    if (k === 'seeds') { x = parseInt(v, 10); if (!(x >= 1 && x <= 10)) return bad('seeds must be 1 to 10'); cfg.seeds = x; }
+    var k = (a[0] || '').toLowerCase(), v = a.slice(1).join('').replace(/\s/g, ''), x, list;
+    function bad(msg) { tLn(msg, 'err'); }
+    if (!k || !v) return bad('Usage: set <key> <value>, for example set radius 0.9');
+    if (k === 'test') { if (v !== 'sizes' && v !== 'noise') return bad('set test sizes, or set test noise'); cfg.kind = v === 'sizes' ? 'size' : 'noise'; }
+    else if (k === 'seeds') { x = parseInt(v, 10); if (!(x >= 1 && x <= 10)) return bad('seeds must be 1 to 10'); cfg.seeds = x; }
     else if (k === 'units' || k === 'sizes') {
-      var list = v.split(',').map(Number).filter(function (n) { return n >= 2 && n <= 1000; });
-      if (!list.length || list.length > 8) return bad('units: up to 8 numbers between 2 and 1000, e.g. 10,50,100');
-      cfg.sizes = list.sort(function (p, q) { return p - q; });
+      list = v.split(',').map(Number);
+      if (!list.length || list.length > 8 || list.some(function (n) { return !(n >= 2 && n <= 1000 && n === Math.round(n)); })) return bad('units: up to 8 whole numbers from 2 to 1000, e.g. 10,50,100');
+      cfg.sizes = list.filter(function (n, i) { return list.indexOf(n) === i; }).sort(function (p, q) { return p - q; });
+    }
+    else if (k === 'noise' || k === 'sigmas') {
+      list = v.split(',').map(Number);
+      if (!list.length || list.length > 8 || list.some(function (n) { return !(n >= 0 && n <= 2); })) return bad('noise: up to 8 numbers from 0 to 2, e.g. 0,0.1,0.3');
+      cfg.sigmas = list.filter(function (n, i) { return list.indexOf(n) === i; }).sort(function (p, q) { return p - q; });
     }
     else if (k === 'radius') { x = parseFloat(v); if (!(x >= 0.05 && x <= 1.5)) return bad('radius must be 0.05 to 1.5'); cfg.rho = x; }
     else if (k === 'leak') { x = parseFloat(v); if (!(x >= 0.05 && x <= 1)) return bad('leak must be 0.05 to 1'); cfg.leak = x; }
     else if (k === 'density') { x = parseFloat(v); if (!(x >= 0.01 && x <= 0.5)) return bad('density must be 0.01 to 0.5'); cfg.density = x; }
     else if (k === 'noiseunits') { x = parseInt(v, 10); if (!(x >= 10 && x <= 1000)) return bad('noiseunits must be 10 to 1000'); cfg.noiseUnits = x; }
-    else return bad('Unknown key: ' + k);
-    ln('OK. Now:', 'ok'); showConfig();
+    else return bad('Unknown setting: ' + k + '. Type help.');
+    syncControls(); tLn('OK. ' + $('estimate').textContent, 'ok');
   }
-
-  // history + tab completion
-  var hist = [], hi = 0;
-  inp.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter') { var v = inp.value; if (v.trim()) { hist.push(v); } hi = hist.length; inp.value = ''; exec(v); }
-    else if (e.key === 'ArrowUp') { if (hi > 0) { hi--; inp.value = hist[hi]; } e.preventDefault(); }
-    else if (e.key === 'ArrowDown') { if (hi < hist.length - 1) { hi++; inp.value = hist[hi]; } else { hi = hist.length; inp.value = ''; } e.preventDefault(); }
-    else if (e.key === 'Tab') {
-      e.preventDefault(); var t = inp.value.trim().toLowerCase(); if (!t) return;
-      var m = NAMES.filter(function (n) { return n.indexOf(t) === 0; }); if (m.length === 1) inp.value = m[0] + ' ';
-    } else if (e.key === 'l' && e.ctrlKey) { e.preventDefault(); out.innerHTML = ''; }
-  });
-  out.addEventListener('click', function () { if (!window.getSelection().toString()) inp.focus(); });
-  document.querySelectorAll('#chips .chip').forEach(function (c) {
-    c.addEventListener('click', function () { exec(c.getAttribute('data-cmd')); });
-  });
-
-  // ------------------------------------------------------------ results panel
   function csv() {
-    var L = ['setup,value,mean_accuracy,std_accuracy,seeds'];
-    if (results.base) L.push('baseline,none,' + results.base.acc.toFixed(4) + ',,1');
-    results.order.forEach(function (n) { var r = results.rows[n]; if (r && r.done) L.push('reservoir_units,' + n + ',' + r.mean.toFixed(4) + ',' + r.std.toFixed(4) + ',' + r.accs.length); });
-    results.norder.forEach(function (s) { var r = results.noise[s]; if (r && r.done) L.push('noise_sigma_at_' + ((results.noiseCfg || cfg).noiseUnits) + '_units,' + s + ',' + r.mean.toFixed(4) + ',' + r.std.toFixed(4) + ',' + r.accs.length); });
+    var run = runs[runs.length - 1]; if (!run) return 'Nothing has run yet.';
+    var L = ['# run ' + run.id + ': ' + cfgText(run), 'setup,value,mean_accuracy,std_accuracy,seeds'];
+    if (run.base) L.push('baseline,none,' + run.base.acc.toFixed(4) + ',,1');
+    run.keys.forEach(function (k) { var r = run.rows[k]; if (r && r.done) L.push((run.kind === 'run' ? 'reservoir_units,' : 'noise_sigma_at_' + run.cfg.noiseUnits + '_units,') + k + ',' + r.mean.toFixed(4) + ',' + r.std.toFixed(4) + ',' + r.accs.length); });
     return L.join('\n');
   }
-  $('dl').addEventListener('click', function () {
-    var blob = new Blob([csv()], { type: 'text/csv' }), a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = 'results.csv'; document.body.appendChild(a); a.click(); a.remove();
+  var hist = [], hi = 0;
+  inp.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { var v = inp.value; if (v.trim()) hist.push(v); hi = hist.length; inp.value = ''; exec(v); }
+    else if (e.key === 'ArrowUp') { if (hi > 0) { hi--; inp.value = hist[hi]; } e.preventDefault(); }
+    else if (e.key === 'ArrowDown') { if (hi < hist.length - 1) { hi++; inp.value = hist[hi]; } else { hi = hist.length; inp.value = ''; } e.preventDefault(); }
+    else if (e.key === 'Tab') { e.preventDefault(); var t = inp.value.trim().toLowerCase(); if (!t) return; var m = NAMES.filter(function (n) { return n.indexOf(t) === 0; }); if (m.length === 1) inp.value = m[0] + ' '; }
   });
-  function chartSVG(o) {
-    var W = 560, H = 300, L = 46, R = 14, T = 14, B = 44, pw = W - L - R, ph = H - T - B, pad = 20, i;
-    var vals = [];
-    o.dots.forEach(function (d) { vals.push(d.y); });
-    o.line.forEach(function (p) { vals.push(p.y - p.s, p.y + p.s); });
-    if (o.base != null) vals.push(o.base);
-    var lo = Math.max(0, Math.floor((Math.min.apply(null, vals) - 3) / 2) * 2), hiV = 100;
-    if (hiV - lo < 8) lo = hiV - 8;
-    function Y(v) { return T + (hiV - v) / (hiV - lo) * ph; }
-    var n = o.ticks.length;
-    function X(k) {
-      var frac;
-      if (o.log) { var a = Math.log10(o.ticks[0].v), b = Math.log10(o.ticks[n - 1].v); frac = n > 1 ? (Math.log10(k) - a) / (b - a) : 0.5; }
-      else frac = n > 1 ? k / (n - 1) : 0.5;
-      return L + pad + frac * (pw - 2 * pad);
-    }
-    var step = (hiV - lo) > 24 ? 5 : 2, s = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="' + o.aria + '">';
-    for (var v = Math.ceil(lo / step) * step; v <= hiV; v += step) s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="var(--line)"/><text x="' + (L - 8) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + v + '</text>';
-    o.ticks.forEach(function (t, idx) { var x = X(o.log ? t.v : idx); s += '<text x="' + x + '" y="' + (H - B + 18) + '" text-anchor="middle">' + t.label + '</text>'; });
-    s += '<text x="' + (L + pw / 2) + '" y="' + (H - 6) + '" text-anchor="middle">' + o.xLabel + '</text><text transform="translate(12 ' + (T + ph / 2) + ') rotate(-90)" text-anchor="middle">test accuracy (%)</text>';
-    if (o.base != null) s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(o.base) + '" y2="' + Y(o.base) + '" stroke="var(--warm)" stroke-width="2" stroke-dasharray="6 5"/><text x="' + (W - R - 4) + '" y="' + (Y(o.base) + 15) + '" text-anchor="end" style="fill:var(--warm)">baseline ' + o.base.toFixed(1) + '%</text>';
-    o.dots.forEach(function (d) { s += '<circle cx="' + X(d.k) + '" cy="' + Y(d.y) + '" r="3.2" fill="none" stroke="var(--accent)" stroke-opacity="0.55"/>'; });
-    var path = ''; o.line.forEach(function (p, idx) { path += (idx ? 'L' : 'M') + X(p.k) + ' ' + Y(p.y); });
-    if (o.line.length > 1) s += '<path d="' + path + '" fill="none" stroke="var(--accent)" stroke-width="2.4"/>';
-    o.line.forEach(function (p) {
-      var x = X(p.k), a = Math.max(lo, p.y - p.s), b = Math.min(hiV, p.y + p.s);
-      s += '<line x1="' + x + '" x2="' + x + '" y1="' + Y(a) + '" y2="' + Y(b) + '" stroke="var(--accent)" stroke-width="2"/><line x1="' + (x - 5) + '" x2="' + (x + 5) + '" y1="' + Y(a) + '" y2="' + Y(a) + '" stroke="var(--accent)" stroke-width="2"/><line x1="' + (x - 5) + '" x2="' + (x + 5) + '" y1="' + Y(b) + '" y2="' + Y(b) + '" stroke="var(--accent)" stroke-width="2"/>';
-      s += '<circle cx="' + x + '" cy="' + Y(p.y) + '" r="5" fill="var(--accent)"><title>' + p.t + '</title></circle>';
-      var ly = Y(b) - 8; if (ly < T + 8) ly = Y(a) + 18;
-      s += '<text x="' + x + '" y="' + ly + '" text-anchor="middle" style="fill:var(--fg)">' + p.y.toFixed(1) + '%</text>';
-    });
-    return s + '</svg>';
-  }
-  var EMPTY = '<div class="empty">Run it in the terminal and this fills in live.</div>';
-  function render() {
-    // stats
-    var best = null, st = '';
-    results.order.forEach(function (n) { var r = results.rows[n]; if (r && r.done && (!best || r.mean > best.mean)) best = { n: n, mean: r.mean, std: r.std }; });
-    if (results.base) st += '<div class="stat base"><div class="num">' + pct(results.base.acc) + '</div><div class="lab">Baseline, no reservoir</div></div>';
-    if (best) st += '<div class="stat best"><div class="num">' + pct(best.mean) + '</div><div class="lab">Best reservoir: ' + best.n + ' neurons (± ' + pct(best.std) + ')</div></div>';
-    if (best && results.base) { var dd = (best.mean - results.base.acc) * 100; st += '<div class="stat"><div class="num">' + (dd >= 0 ? '+' : '') + dd.toFixed(1) + '</div><div class="lab">Points above the baseline</div></div>'; }
-    $('stats').innerHTML = st;
-    $('synthBanner').className = 'banner' + (results.synthetic ? ' show' : '');
-    // size chart
-    var ticks = results.order.map(function (n) { return { v: n, label: String(n) }; }), dots = [], line = [];
-    results.order.forEach(function (n) {
-      var r = results.rows[n]; if (!r) return;
-      r.accs.forEach(function (a) { dots.push({ k: n, y: a * 100 }); });
-      if (r.done) line.push({ k: n, y: r.mean * 100, s: r.std * 100, t: n + ' neurons: ' + pct(r.mean) + ' ± ' + pct(r.std) });
-    });
-    if (!dots.length && !results.base) $('chart').innerHTML = EMPTY;
-    else if (!ticks.length) $('chart').innerHTML = EMPTY;
-    else $('chart').innerHTML = chartSVG({ ticks: ticks, log: true, dots: dots, line: line, base: results.base ? results.base.acc * 100 : null, xLabel: 'reservoir size (neurons)', aria: 'Test accuracy against reservoir size' });
-    // noise chart
-    var nt = results.norder.map(function (s) { return { v: s, label: String(s) }; }), nd = [], nl = [];
-    results.norder.forEach(function (s, idx) {
-      var r = results.noise[s]; if (!r) return;
-      r.accs.forEach(function (a) { nd.push({ k: idx, y: a * 100 }); });
-      if (r.done) nl.push({ k: idx, y: r.mean * 100, s: r.std * 100, t: 'noise ' + s + ': ' + pct(r.mean) });
-    });
-    $('nchart').innerHTML = nt.length && nd.length ? chartSVG({ ticks: nt, log: false, dots: nd, line: nl, base: null, xLabel: 'noise strength inside the reservoir', aria: 'Test accuracy against noise strength' }) : EMPTY;
-    // table
-    var tb = '';
-    if (results.base) tb += '<tr class="base"><td>No reservoir (baseline)</td><td>' + pct(results.base.acc) + '</td><td>one run</td><td>1</td></tr>';
-    results.order.forEach(function (n) { var r = results.rows[n]; if (r && r.done) tb += '<tr><td>' + n + ' neurons</td><td>' + pct(r.mean) + '</td><td>± ' + pct(r.std) + '</td><td>' + r.accs.length + '</td></tr>'; });
-    results.norder.forEach(function (s) { var r = results.noise[s]; if (r && r.done) tb += '<tr><td>' + ((results.noiseCfg || cfg).noiseUnits) + ' neurons, noise ' + s + '</td><td>' + pct(r.mean) + '</td><td>± ' + pct(r.std) + '</td><td>' + r.accs.length + '</td></tr>'; });
-    $('rows').innerHTML = tb || '<tr><td colspan="4" class="muted">Nothing yet.</td></tr>';
-    var c = results.cfg; $('cfgline').textContent = c ? 'radius ' + c.rho + ' · leak ' + c.leak + ' · density ' + c.density + ' · ' + c.seeds + ' seeds' : '';
-  }
+  out.addEventListener('click', function () { if (!window.getSelection().toString()) inp.focus({ preventScroll: true }); });
 
-  // ------------------------------------------------------------ inspector (runs in the page, small reservoirs only)
-  var insp = { seed: 1, P: null, src: null };
-  function hexRGB(v) { v = v.trim(); if (v[0] !== '#') return [128, 128, 128]; if (v.length === 4) v = '#' + v[1] + v[1] + v[2] + v[2] + v[3] + v[3]; return [parseInt(v.substr(1, 2), 16), parseInt(v.substr(3, 2), 16), parseInt(v.substr(5, 2), 16)]; }
-  function tok(n) { return getComputedStyle(document.documentElement).getPropertyValue(n); }
-  function mix(a, b, t) { return 'rgb(' + Math.round(a[0] + (b[0] - a[0]) * t) + ',' + Math.round(a[1] + (b[1] - a[1]) * t) + ',' + Math.round(a[2] + (b[2] - a[2]) * t) + ')'; }
-  function sized(c, h) { var d = window.devicePixelRatio || 1, w = c.clientWidth || 300; c.width = Math.round(w * d); c.height = Math.round(h * d); c.style.height = h + 'px'; var g = c.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); return { g: g, w: w, h: h }; }
-  function panel(p, R, P, real) {
-    var sp = +$(p + 'S').value, rec = +$(p + 'R').value, idx = sp * 30 + rec - 1, seq = P.train[idx];
-    $(p + 'Ro').textContent = rec;
-    var res = Core.features(R, seq, 0.5, 0, Core.rng(9), true), H = res.hist, T = H.length, n = R.n;
-    $(p + 'Cap').textContent = 'Speaker ' + (sp + 1) + ' · recording ' + rec + ' · ' + T + ' moments · ' + (real ? 'real data' : 'SYNTHETIC data');
-    var surf = hexRGB(tok('--surface')), acc = hexRGB(tok('--accent')), warm = hexRGB(tok('--warm')), line = tok('--line').trim();
-    var A = sized($(p + 'In'), 90), g = A.g, c, t, i;
-    g.strokeStyle = line; g.beginPath(); g.moveTo(0, A.h / 2); g.lineTo(A.w, A.h / 2); g.stroke();
+  // ============================================================ findings: Python reference charts
+  var refRho = '0.5';
+  function refSeries(rho, rowsKey, label, cls) {
+    var rows = ref[rowsKey][rho], pts = [], dots = [];
+    rows.forEach(function (r) { var k = rowsKey === 'radius' ? r.n : r.sigma; pts.push({ k: k, mean: r.mean * 100, std: r.std * 100 }); r.runs.forEach(function (x) { dots.push({ k: k, y: x.acc * 100 }); }); });
+    return { label: label, cls: cls, points: pts, dots: dots };
+  }
+  function renderFindings() {
+    if (!ref) { $('refChart').innerHTML = $('refNoise').innerHTML = '<p class="hint">The reference results (data/reference.json) could not be loaded.</p>'; return; }
+    var series = refRho === 'both' ? [refSeries('0.5', 'radius', 'Radius 0.5 (my build), 5 seeds', 's-live'), refSeries('0.9', 'radius', 'Radius 0.9, 5 seeds', 's-alt')]
+                                   : [refSeries(refRho, 'radius', 'Radius ' + refRho + (refRho === '0.5' ? ' (my build)' : '') + ': average and spread of 5 seeds; dots are single seeds', refRho === '0.5' ? 's-live' : 's-alt')];
+    chart({ box: $('refChart'), kind: 'size', series: series, base: ref.baseline.acc * 100, xLabel: 'reservoir size (neurons)', aria: 'Python reference: accuracy by reservoir size' });
+    chart({ box: $('refNoise'), kind: 'noise', series: [refSeries('0.5', 'noise', 'Radius 0.5, 300 neurons: average and spread of 5 seeds', 's-live')], base: ref.baseline.acc * 100, xLabel: 'noise level', aria: 'Python reference: accuracy by noise level' });
+    ['fr05', 'fr09', 'frBoth'].forEach(function (id, i) { $(id).setAttribute('aria-pressed', ['0.5', '0.9', 'both'][i] === refRho); });
+  }
+  $('fr05').onclick = function () { refRho = '0.5'; renderFindings(); };
+  $('fr09').onclick = function () { refRho = '0.9'; renderFindings(); };
+  $('frBoth').onclick = function () { refRho = 'both'; renderFindings(); };
+  var fro = new ResizeObserver(function () { if (ref) renderFindings(); }); fro.observe($('refChart'));
+
+  // ============================================================ inspector
+  var insp = { seed: 0, cache: {}, timer: 0 };
+  function inspModel(R, n, seed) { // a readout trained for this reservoir, cached per size and seed
+    var key = n + '_' + seed;
+    if (!insp.cache[key]) {
+      var Ftr = P.train.map(function (s) { return Core.features(R, s, 0.5, 0, null); });
+      var Fte = P.test.map(function (s) { return Core.features(R, s, 0.5, 0, null); });
+      var res = Core.ridgeAccuracy(Ftr, P.ytr, Fte, P.yte);
+      insp.cache[key] = { coef: res.coef, icp: res.icp, correct: res.correct };
+    }
+    return insp.cache[key];
+  }
+  function strip(canvas, vals, scale) {
+    var V = sized(canvas, 16), g = V.g, n = vals.length, w = V.w / n, surf = C['--soft'], acc = C['--green'], off = C['--off'];
+    for (var i = 0; i < n; i++) { var m = Math.max(-1, Math.min(1, vals[i] * scale)); g.fillStyle = m >= 0 ? mix(surf, acc, m) : mix(surf, off, -m); g.fillRect(i * w, 0, w + 0.6, V.h); }
+  }
+  function panel(p, R, model) {
+    var sp = +$(p + 'S').value, slider = $(p + 'R'), max = P.synthetic ? 30 : Core.TEST_COUNTS[sp];
+    slider.max = max; if (+slider.value > max) slider.value = max;
+    var rec = +slider.value, first = P.yte.indexOf(sp), idx = first + rec - 1, seq = P.test[idx];
+    $(p + 'Ro').textContent = rec + ' of ' + max;
+    var res = Core.features(R, seq, 0.5, 0, null, true), H = res.hist, T = H.length, n = R.n;
+    $(p + 'Cap').textContent = 'Speaker ' + (sp + 1) + ', test recording ' + rec + ': ' + T + ' moments long' + (P.synthetic ? ' (SYNTHETIC data)' : '');
+    var surf = C['--soft'], acc = C['--green'], off = C['--off'];
+    var A = sized($(p + 'In'), 80), g = A.g, c, t, i;
     for (c = 0; c < 12; c++) {
-      g.strokeStyle = mix(acc, warm, c / 11); g.globalAlpha = 0.75; g.lineWidth = 1.3; g.beginPath();
-      for (t = 0; t < T; t++) { var x = T > 1 ? t / (T - 1) * (A.w - 2) + 1 : A.w / 2, y = A.h / 2 - seq[t][c] * (A.h / 2 - 5); t ? g.lineTo(x, y) : g.moveTo(x, y); }
+      g.strokeStyle = mix(acc, off, c / 11); g.globalAlpha = 0.8; g.lineWidth = 1.4; g.beginPath();
+      for (t = 0; t < T; t++) { var x = T > 1 ? t / (T - 1) * (A.w - 2) + 1 : A.w / 2, y = A.h / 2 - seq[t][c] * (A.h / 2 - 5); if (t) g.lineTo(x, y); else g.moveTo(x, y); }
       g.stroke();
     }
     g.globalAlpha = 1;
-    var M = sized($(p + 'Map'), 150), gm = M.g, cw = M.w / T, rh = M.h / n;
+    var M = sized($(p + 'Map'), 140), gm = M.g, cw = M.w / T, rh = M.h / n;
     for (i = 0; i < n; i++) for (t = 0; t < T; t++) {
-      var v = Math.max(-1, Math.min(1, H[t][i] * 1.8)); gm.fillStyle = v >= 0 ? mix(surf, acc, v) : mix(surf, warm, -v); gm.fillRect(t * cw, i * rh, cw + 0.6, rh + 0.6);
+      var v = Math.max(-1, Math.min(1, H[t][i] * 1.8)); gm.fillStyle = v >= 0 ? mix(surf, acc, v) : mix(surf, off, -v); gm.fillRect(t * cw, i * rh, cw + 0.6, rh + 0.6);
     }
-    var V = sized($(p + 'Avg'), 16), gv = V.g, vw = V.w / n;
-    for (i = 0; i < n; i++) { var m = Math.max(-1, Math.min(1, res.f[i] * 2.6)); gv.fillStyle = m >= 0 ? mix(surf, acc, m) : mix(surf, warm, -m); gv.fillRect(i * vw, 0, vw + 0.6, V.h); }
+    strip($(p + 'Avg'), Array.prototype.slice.call(res.f, 0, n), 2.6);
+    strip($(p + 'Fin'), Array.prototype.slice.call(res.f, n), 1.8);
+    var sc = Core.readout(model, res.f), best = 0, k;
+    for (k = 1; k < 9; k++) if (sc[k] > sc[best]) best = k;
+    $(p + 'Out').innerHTML = Array.from(sc).map(function (s, k2) {
+      return '<div class="r' + (k2 === best ? ' win' : '') + (k2 === sp ? ' truth' : '') + '"><span>' + (k2 + 1) + '</span><div class="t"><div class="f" style="width:' + (Math.max(0, Math.min(1, (s + 1) / 2)) * 100).toFixed(1) + '%"></div></div></div>';
+    }).join('') + '<p class="verdict">' + (best === sp ? 'Guessed speaker ' + (best + 1) + ', correct.' : 'Guessed speaker ' + (best + 1) + ', but it was speaker ' + (sp + 1) + '.') + '</p>';
   }
   function drawInspector() {
-    var real = !!(data && !data.synthetic);
-    if (!insp.P || insp.src !== data) { insp.P = Core.prep(data || Core.synthetic(7)); insp.src = data; }
+    if (!P) return;
     var n = +$('inN').value; $('inNo').textContent = n;
-    $('inSource').textContent = real ? 'Showing real recordings from the training set.' : (data ? 'Showing SYNTHETIC recordings (pipeline check).' : 'Showing SYNTHETIC recordings until you load the real data.');
-    var R = Core.makeReservoir(n, { rho: 0.9, density: 0.1, inputScale: 1 }, insp.seed);
-    panel('a', R, insp.P, real); panel('b', R, insp.P, real);
+    var R = Core.makeReservoir(n, { rho: 0.5, density: 0.1, inputScale: 1 }, insp.seed), model = inspModel(R, n, insp.seed);
+    $('inSource').textContent = 'Random wiring seed ' + insp.seed + ', radius 0.5. A readout trained for this exact reservoir gets ' + model.correct + ' of 370 test recordings right.';
+    panel('a', R, model); panel('b', R, model);
   }
+  function drawInspectorSoon() { clearTimeout(insp.timer); insp.timer = setTimeout(drawInspector, 120); }
   ['aS', 'bS'].forEach(function (id, k) {
     var s = $(id); for (var i = 0; i < 9; i++) { var o = document.createElement('option'); o.value = i; o.textContent = 'Speaker ' + (i + 1); s.appendChild(o); }
     s.value = k === 0 ? 0 : 4;
   });
-  ['inN', 'aS', 'bS', 'aR', 'bR'].forEach(function (id) { $(id).addEventListener('input', drawInspector); });
+  $('inN').addEventListener('input', function () { $('inNo').textContent = this.value; drawInspectorSoon(); });
+  ['aS', 'bS', 'aR', 'bR'].forEach(function (id) { $(id).addEventListener('input', drawInspector); });
   $('inSeed').addEventListener('click', function () { insp.seed++; drawInspector(); });
-  var rt; window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(drawInspector, 150); });
-  if (window.matchMedia) { var mq = window.matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', drawInspector); }
-  new MutationObserver(drawInspector).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-  // ------------------------------------------------------------ start
+  // ============================================================ validation grid (re-runs the Python reference seeds)
+  var view = 'size', rhoView = '0.5', vrun = null;
+  function syncSeg() {
+    $('vSize').setAttribute('aria-pressed', view === 'size'); $('vNoise').setAttribute('aria-pressed', view === 'noise');
+    $('r05').setAttribute('aria-pressed', rhoView === '0.5'); $('r09').setAttribute('aria-pressed', rhoView === '0.9');
+  }
+  $('vSize').onclick = function () { view = 'size'; syncSeg(); renderVerify(); };
+  $('vNoise').onclick = function () { view = 'noise'; syncSeg(); renderVerify(); };
+  $('r05').onclick = function () { rhoView = '0.5'; syncSeg(); renderVerify(); };
+  $('r09').onclick = function () { rhoView = '0.9'; syncSeg(); renderVerify(); };
+  function vShown() { return vrun && vrun.kind === (view === 'size' ? 'run' : 'noise') && String(vrun.cfg.rho) === rhoView ? vrun : null; }
+  function renderVerify() {
+    var g = $('grid'), st = $('repStatus');
+    if (!ref) { g.innerHTML = ''; st.textContent = 'The reference results could not be loaded.'; return; }
+    var rows = view === 'size' ? ref.radius[rhoView] : ref.noise[rhoView], L = vShown(), keyOf = function (r) { return view === 'size' ? r.n : r.sigma; };
+    var h = '<thead><tr><th></th>' + rows[0].runs.map(function (_, sd) { return '<th scope="col">seed ' + sd + '</th>'; }).join('') + '</tr></thead><tbody>';
+    var rk = null, rs = -1;
+    if (L && L.status === 'running' && L.done < L.total) { rk = L.keys[Math.floor(L.done / L.cfg.seeds)]; rs = L.done % L.cfg.seeds; }
+    rows.forEach(function (r) {
+      var k = keyOf(r), lr = L && L.rows[k];
+      h += '<tr><th scope="row">' + (view === 'size' ? k + ' neurons' : 'noise ' + k) + '</th>';
+      r.runs.forEach(function (py, sd) {
+        var js = lr && lr.correct[sd], cls = '', txt = py.correct;
+        if (js != null) { cls = js === py.correct ? 'ok' : 'no'; txt = js === py.correct ? js : js + '≠' + py.correct; }
+        else if (k === rk && sd === rs) cls = 'run';
+        else if (L && (L.keys.indexOf(k) < 0 || sd >= L.cfg.seeds)) cls = 'na';
+        h += '<td class="' + cls + '" title="Python: ' + py.correct + ' of 370' + (js != null ? ', browser: ' + js : '') + '">' + txt + '</td>';
+      });
+      h += '</tr>';
+    });
+    g.innerHTML = h + '</tbody>';
+    if (!L) { st.textContent = 'Python baseline: ' + ref.baseline.correct + ' of 370. Nothing checked in this browser yet.'; return; }
+    var parts = [];
+    if (L.base) parts.push('Baseline ' + L.base.correct + '/370 ' + (L.base.correct === ref.baseline.correct ? '✓' : '(Python ' + ref.baseline.correct + ')'));
+    if (L.status === 'running') parts.push(L.done + ' of ' + L.total + ' checked' + (L.miss ? ', ' + L.miss + ' differ' : ', all the same so far'));
+    else if (L.status === 'done') parts.push(L.miss ? L.miss + ' of ' + L.done + ' differ' : '<b>All ' + L.done + ' match the Python build exactly</b>, in ' + (L.ms / 1000).toFixed(0) + ' s');
+    else if (L.status === 'stopped') parts.push('Stopped after ' + L.done + ' of ' + L.total);
+    else parts.push('Failed: ' + esc(L.err));
+    st.innerHTML = parts.join(' · ');
+  }
+  function reproduce(quick) {
+    var c = clone(BUILD); c.rho = +rhoView;
+    var kind = view === 'size' ? 'run' : 'noise';
+    if (quick) { if (kind === 'run') c.sizes = [10, 50, 100]; else c.seeds = 2; }
+    var r = startJob(kind, c, 'verify', function () { renderVerify(); });
+    if (r) { vrun = r; renderVerify(); }
+  }
+  $('rep').onclick = function () { reproduce(false); };
+  $('repQ').onclick = function () { reproduce(true); };
+  $('repStop').onclick = stopJob;
+
+  // ============================================================ navigation: highlight the section in view
+  var links = Array.prototype.slice.call(document.querySelectorAll('#nav a'));
+  var spy = new IntersectionObserver(function (es) {
+    es.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      links.forEach(function (a) { a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + e.target.id); });
+    });
+  }, { rootMargin: '-45% 0px -50% 0px' });
+  ['top', 'idea', 'demo', 'experiment', 'findings', 'inside', 'validation'].forEach(function (id) { spy.observe($(id)); });
+
+  // ============================================================ theme + resize
+  function redrawAll() { readColours(); drawInspector(); if (demo.cur) drawDemo(demo.cur.T - 1); }
+  var rt; window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(function () { readColours(); drawInspector(); if (demo.cur && !demo.raf) drawDemo(demo.cur.T - 1); }, 150); });
+  if (window.matchMedia) { var mq = window.matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', redrawAll); }
+  new MutationObserver(redrawAll).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  // ============================================================ start
   async function boot() {
-    render(); drawInspector(); startWorker();
-    await typeLn('Brainoware Reservoir Lab', 'bold');
-    await typeLn('A fixed random reservoir + a trained readout, rebuilt from a brain-organoid speech study.', 'dim');
-    ln('');
-    await typeLn('Type help for commands, or use the buttons below.', 'dim');
-    ln('');
+    syncControls(); syncSeg(); setBusy(); renderExp();
+    tLn('Brainoware Reservoir Lab: same engine and same random numbers as my Python build.', 'bold');
+    await loadRef();
+    renderFindings(); renderVerify(); estimate();
     await tryAutoLoad();
-    ln('');
   }
   boot();
 })();
