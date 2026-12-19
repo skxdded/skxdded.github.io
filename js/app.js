@@ -76,7 +76,7 @@
   // One worker. A job is either an experiment run (src 'exp', from the controls or the terminal) or a verification run (src 'verify').
   function startWorker() {
     if (worker) worker.terminate();
-    worker = new Worker('js/worker.js');
+    worker = new Worker('js/worker.js?v=2');
     worker.onmessage = function (e) { if (job) job.onMsg(e.data); };
     worker.onerror = function (e) { if (job) job.onMsg({ type: 'error', text: e.message || 'the worker stopped unexpectedly' }); };
     if (data) worker.postMessage({ cmd: 'init', data: data, radii: ref && ref.radii });

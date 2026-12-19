@@ -1,5 +1,5 @@
 /* worker.js: runs the heavy experiment loops off the main thread so the page stays responsive. */
-importScripts('nprandom.js', 'core.js');
+importScripts('nprandom.js?v=2', 'core.js?v=2');  // ?v= makes browsers fetch new copies after an update
 
 var P = null;
 
