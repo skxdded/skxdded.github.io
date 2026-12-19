@@ -139,6 +139,12 @@
     <p>Each run builds fresh random reservoirs, trains a readout on each one with the 270 training recordings, and scores it on the 370 test recordings. It also trains the no-reservoir baseline. Everything runs on your device; nothing is uploaded. The chart is drawn only from the run you start.</p>
   </div>
 
+  <div class="seg tabs" role="tablist" aria-label="Experiments">
+    <button type="button" role="tab" id="tabMain" aria-selected="true" aria-controls="panelMain">Main experiment</button>
+    <button type="button" role="tab" id="tabMem" aria-selected="false" aria-controls="panelMem" tabindex="-1">Memory test: does a bigger radius help?</button>
+  </div>
+
+  <div role="tabpanel" id="panelMain" aria-labelledby="tabMain">
   <div class="lab">
     <form class="controls" id="ctl" autocomplete="off">
       <fieldset>
@@ -226,6 +232,58 @@
       </div>
     </div>
   </div>
+  </div>
+
+  <div role="tabpanel" id="panelMem" aria-labelledby="tabMem" hidden>
+  <div class="lab">
+    <div class="controls memtext">
+      <section>
+        <h3>What this test is</h3>
+        <p>Same recordings, same reservoir code, same readout. Two things change. The readout sees only the reservoir’s <b>final state</b>, not its average. And after each recording the reservoir gets <b>k moments of silence</b> (all 12 inputs set to 0) before that final state is read. To name the speaker, the network has to still carry an echo of the recording k moments after it ended.</p>
+      </section>
+      <section>
+        <h3>What to watch</h3>
+        <p>Each line is one silence length. With no silence the lines should be roughly flat. As the silence gets longer, look at where each line peaks: the theory says a bigger radius means a longer echo, which should help until about radius 1.</p>
+      </section>
+      <section>
+        <h3>What it shows</h3>
+        <p>In my runs a bigger radius helped up to about 1 when the task needed memory. Past 1 it hurt again. With 40 silent moments, radius 1.0 got about 84% and radius 1.5 about 33%. The control (the main setup: average + final state, no silence) stayed flat at about 98–99%, which is why the main experiment shows no gain from a bigger radius.</p>
+      </section>
+      <fieldset>
+        <legend>Fixed settings</legend>
+        <p class="hint">100 neurons · leak 1 · density 0.1 · radius 0.1, 0.3, 0.5, 0.7, 0.9, 1.0, 1.2, 1.5 · silence 0, 10, 20, 40 moments. Leak 1 means each neuron fully replaces its value every moment, so the only memory is the network’s own loops, which the radius controls. With leak 0.5 the shape was the same but noisier and needed much longer silences.</p>
+      </fieldset>
+      <fieldset>
+        <legend>Random reservoirs per radius</legend>
+        <div class="seg" role="radiogroup" aria-label="Seeds per radius" id="mSeeds">
+          <button type="button" role="radio" data-v="1" aria-checked="false">1</button>
+          <button type="button" role="radio" data-v="3" aria-checked="true">3</button>
+          <button type="button" role="radio" data-v="5" aria-checked="false">5</button>
+        </div>
+      </fieldset>
+      <div class="run">
+        <button class="btn primary" id="mRunBtn" type="button">Run memory test</button>
+        <button class="btn" id="mStopBtn" type="button" hidden>Stop</button>
+      </div>
+      <p class="hint" id="mEstimate"></p>
+    </div>
+
+    <div class="output">
+      <div class="runhead">
+        <div>
+          <h3 id="mTitle">No run yet</h3>
+          <p class="cfg" id="mCfg">Press Run memory test.</p>
+        </div>
+      </div>
+      <div class="progress" id="mProg" hidden><div id="mProgBar"></div></div>
+      <div id="mChart" class="chartbox"></div>
+      <div class="statrow" id="mStats"></div>
+      <p class="hint" id="mNote"></p>
+      <div class="check" id="mCheck"><span class="na">Not checked</span> My Python build never ran this test, so these results are not checked against it. They use the same engine that matches Python in the main experiment.</div>
+    </div>
+  </div>
+  </div>
+
   <input id="file" type="file" multiple accept=".train,.test,.zip,.txt" hidden>
 </section>
 

@@ -280,6 +280,53 @@
     for (i = 0; i < n; i++) { f[i] = sum[i] / seq.length; f[n + i] = x[i]; }
     return keep ? { f: f, hist: hist } : f;
   }
+  // Memory test only (not part of the Python build). Runs one utterance, then `silences[last]` extra steps of
+  // silence (zero input), and returns the FINAL state after each silence length in `silences` (sorted, ascending),
+  // plus `ctrl`: the usual [mean state, final state] at the end of the speech, the same numbers features() gives.
+  // During silence the input term is exactly 0, so it is skipped.
+  function memoryFeatures(R, seq, leak, silences) {
+    var n = R.n, x = new Float64Array(n), nx = new Float64Array(n), sum = new Float64Array(n), t, i, p, c, j = 0;
+    var T = seq.length, K = silences[silences.length - 1], finals = [], ctrl = new Float64Array(2 * n);
+    for (t = 0; t < T + K; t++) {
+      var u = t < T ? seq[t] : null;
+      for (i = 0; i < n; i++) {
+        var a = 0, b = 0;
+        if (u) for (c = 0; c < NIN; c++) a += R.Win[i * NIN + c] * u[c];
+        for (p = R.rowptr[i]; p < R.rowptr[i + 1]; p++) b += R.val[p] * x[R.col[p]];
+        nx[i] = (1 - leak) * x[i] + leak * Math.tanh(a + b);
+      }
+      var tmp = x; x = nx; nx = tmp;
+      if (t < T) for (i = 0; i < n; i++) sum[i] += x[i];
+      if (t === T - 1) for (i = 0; i < n; i++) { ctrl[i] = sum[i] / T; ctrl[n + i] = x[i]; }
+      while (j < silences.length && t === T - 1 + silences[j]) { finals.push(Float64Array.from(x)); j++; }
+    }
+    return { finals: finals, ctrl: ctrl };
+  }
+  // The memory test: for each seed and radius, one reservoir; the readout is trained on the final state after each
+  // silence length, and once on the usual mean + final state (the control). Seeds go in the outer loop so a full
+  // first pass over all radii arrives early. cfg: { radii, silences, seeds, n, leak, density, inputScale }.
+  function runMemory(P, cfg, emit) {
+    var t0 = Date.now(), sil = cfg.silences.slice().sort(function (a, b) { return a - b; });
+    var rawLast = function (seq) { return Float64Array.from(seq[seq.length - 1]); };
+    var b = ridgeAccuracy(P.train.map(rawLast), P.ytr, P.test.map(rawLast), P.yte);
+    emit({ type: 'mbaseline', acc: b.acc, correct: b.correct, total: b.total });
+    for (var s = 0; s < cfg.seeds; s++) {
+      cfg.radii.forEach(function (rho) {
+        var t1 = Date.now();
+        var R = makeReservoir(cfg.n, { rho: rho, density: cfg.density, inputScale: cfg.inputScale }, s);
+        var Ftr = P.train.map(function (q) { return memoryFeatures(R, q, cfg.leak, sil); });
+        var Fte = P.test.map(function (q) { return memoryFeatures(R, q, cfg.leak, sil); });
+        var accs = sil.map(function (k, j) {
+          var r = ridgeAccuracy(Ftr.map(function (f) { return f.finals[j]; }), P.ytr, Fte.map(function (f) { return f.finals[j]; }), P.yte);
+          return { silence: k, acc: r.acc, correct: r.correct };
+        });
+        var rc = ridgeAccuracy(Ftr.map(function (f) { return f.ctrl; }), P.ytr, Fte.map(function (f) { return f.ctrl; }), P.yte);
+        emit({ type: 'mpoint', seed: s, rho: rho, accs: accs, ctrl: { acc: rc.acc, correct: rc.correct }, total: P.yte.length, ms: Date.now() - t1 });
+      });
+    }
+    emit({ type: 'done', kind: 'memory', ms: Date.now() - t0 });
+  }
+
   function rawFeatures(seq) { // baseline: no reservoir, just average + last frame of the raw numbers
     var f = new Float64Array(2 * NIN), t, c;
     for (t = 0; t < seq.length; t++) for (c = 0; c < NIN; c++) f[c] += seq[t][c];
@@ -475,6 +522,7 @@
     Generator: Generator, rng: rng, gauss: gauss, parseBlocks: parseBlocks, loadUCI: loadUCI, synthetic: synthetic, prep: prep,
     makeReservoir: makeReservoir, setRadii: setRadii, spectralRadius: spectralRadius, features: features, rawFeatures: rawFeatures, eigSym: eigSym,
     ridgeAccuracy: ridgeAccuracy, readout: readout, baseline: baseline, evalOne: evalOne, runExperiment: runExperiment, runNoise: runNoise,
+    memoryFeatures: memoryFeatures, runMemory: runMemory,
     mean: mean, std: std
   };
 });

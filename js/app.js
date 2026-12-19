@@ -87,6 +87,8 @@
     $('runBtn').disabled = b; $('stopBtn').hidden = !exp; $('resetBtn').disabled = b;
     $('rep').disabled = b; $('repQ').disabled = b; $('repStop').hidden = !ver;
     $('runBtn').textContent = exp ? 'Running…' : 'Run experiment';
+    var mem = b && job.src === 'mem';
+    $('mRunBtn').disabled = b; $('mStopBtn').hidden = !mem; $('mRunBtn').textContent = mem ? 'Running…' : 'Run memory test';
   }
   function comparable(c, kind) {
     return !!(ref && data && !data.synthetic && c.leak === BUILD.leak && c.density === BUILD.density &&
@@ -135,7 +137,7 @@
     if (!job) return;
     var run = job.run; run.status = 'stopped'; run.ms = Date.now() - run.t0;
     var src = job.src; job = null; startWorker(); setBusy();
-    if (src === 'exp') { tLn('Stopped after ' + run.done + ' of ' + run.total + ' reservoirs.', 'warn'); renderExp(); } else renderVerify();
+    if (src === 'exp') { tLn('Stopped after ' + run.done + ' of ' + run.total + ' reservoirs.', 'warn'); renderExp(); } else if (src === 'mem') renderMem(); else renderVerify();
   }
 
   // ============================================================ data
@@ -145,7 +147,7 @@
     startWorker();
     tLn('Loaded ' + d.source + ': ' + d.train.length + ' training / ' + d.test.length + ' test recordings, 12 numbers per moment, 9 speakers.', d.synthetic ? 'warn' : 'ok');
     tLn('Press Run experiment, or type help.', 'dim');
-    insp.cache = {}; renderExp(); renderVerify(); drawInspector();
+    insp.cache = {}; renderExp(); renderMem(); renderVerify(); drawInspector();
     setTimeout(trainDemo, 30);
   }
   async function loadRef() {
@@ -291,10 +293,11 @@
   spk.addEventListener('change', play);
 
   // ============================================================ charts (one SVG function for every chart on the page)
-  // spec: { box, kind: 'size'|'noise', series: [{ label, cls, points: [{k, mean, std}], dots: [{k, y}] }], base, xLabel, aria }
+  // spec: { box, kind: 'size'|'noise', series: [{ label, cls, points: [{k, mean, std}], dots: [{k, y}], end }], base, xLabel, aria }
+  // optional (memory test only): noVals (no value labels), vline: { k, label }, baseText, endLabels (series.end drawn right of the last point)
   function chart(spec) {
     var box = spec.box, W = Math.max(260, box.clientWidth || 600), H = Math.round(Math.min(360, Math.max(240, W * 0.56)));
-    var Lm = 46, Rm = 14, Tm = 26, Bm = 46, pw = W - Lm - Rm, ph = H - Tm - Bm, pad = 24;
+    var Lm = 46, Rm = spec.endLabels ? 30 : 14, Tm = 26, Bm = 46, pw = W - Lm - Rm, ph = H - Tm - Bm, pad = 24;
     var keys = [];
     spec.series.forEach(function (sr) { sr.points.concat(sr.dots).forEach(function (p) { if (keys.indexOf(p.k) < 0) keys.push(p.k); }); });
     if (spec.keys) spec.keys.forEach(function (k) { if (keys.indexOf(k) < 0) keys.push(k); });
@@ -313,16 +316,24 @@
       else f = keys.length > 1 ? i / (keys.length - 1) : 0.5;
       return Lm + pad + f * (pw - 2 * pad);
     };
-    var step = hi - lo > 20 ? 5 : hi - lo > 8 ? 2 : 1, s = '';
+    var step = hi - lo > 50 ? 10 : hi - lo > 20 ? 5 : hi - lo > 8 ? 2 : 1, s = '';
     for (var v = Math.ceil(lo / step) * step; v <= hi; v += step)
       s += '<line x1="' + Lm + '" x2="' + (W - Rm) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" class="grid"/><text x="' + (Lm - 8) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + v + '%</text>';
     keys.forEach(function (k) { s += '<text x="' + X(k) + '" y="' + (H - Bm + 20) + '" text-anchor="middle">' + k + '</text>'; });
     s += '<text x="' + (Lm + pw / 2) + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(spec.xLabel) + '</text>';
-    if (spec.base != null) {
+    if (spec.vline && keys.indexOf(spec.vline.k) >= 0) {
+      s += '<line x1="' + X(spec.vline.k) + '" x2="' + X(spec.vline.k) + '" y1="' + Tm + '" y2="' + (H - Bm) + '" class="vline"/>';
+      s += '<text x="' + X(spec.vline.k) + '" y="' + (Tm - 8) + '" text-anchor="middle">' + esc(spec.vline.label) + '</text>';
+    }
+    if (spec.base != null && spec.baseText) {
+      s += '<line x1="' + Lm + '" x2="' + (W - Rm) + '" y1="' + Y(spec.base) + '" y2="' + Y(spec.base) + '" class="base"/>';
+      s += '<text x="' + (Lm + 6) + '" y="' + (Y(spec.base) + 16) + '">' + esc(spec.baseText) + '</text>';
+    } else if (spec.base != null) {
       s += '<line x1="' + Lm + '" x2="' + (W - Rm) + '" y1="' + Y(spec.base) + '" y2="' + Y(spec.base) + '" class="base"/>';
       s += spec.kind === 'size' ? '<text x="' + (W - Rm) + '" y="' + (Y(spec.base) + 16) + '" text-anchor="end">no reservoir ' + spec.base.toFixed(1) + '%</text>'
                                 : '<text x="' + (Lm + 6) + '" y="' + (Y(spec.base) + 16) + '">no reservoir ' + spec.base.toFixed(1) + '%</text>';
     }
+    var ends = [];
     spec.series.forEach(function (sr, si) {
       sr.dots.forEach(function (d) { s += '<circle cx="' + X(d.k).toFixed(1) + '" cy="' + Y(d.y).toFixed(1) + '" r="3" class="dot ' + sr.cls + '"/>'; });
       var pts = sr.points.slice().sort(function (a, b) { return a.k - b.k; });
@@ -331,9 +342,14 @@
         var x = X(p.k), a = Y(Math.max(lo, p.mean - p.std)), b = Y(Math.min(hi, p.mean + p.std));
         s += '<line x1="' + x + '" x2="' + x + '" y1="' + a + '" y2="' + b + '" class="err ' + sr.cls + '"/>';
         s += '<circle cx="' + x + '" cy="' + Y(p.mean) + '" r="5" class="mean ' + sr.cls + '"><title>' + esc(sr.label + ': ' + p.k + ' → ' + p.mean.toFixed(1) + '% ± ' + p.std.toFixed(1)) + '</title></circle>';
-        if (si === 0) { var ty = Math.min(b, Y(p.mean) - 6) - 6; if (ty < 12) ty = a + 16; s += '<text class="val" x="' + x + '" y="' + ty + '" text-anchor="middle">' + p.mean.toFixed(1) + '</text>'; }
+        if (si === 0 && !spec.noVals) { var ty = Math.min(b, Y(p.mean) - 6) - 6; if (ty < 12) ty = a + 16; s += '<text class="val" x="' + x + '" y="' + ty + '" text-anchor="middle">' + p.mean.toFixed(1) + '</text>'; }
       });
+      if (spec.endLabels && sr.end != null && pts.length) { var lp = pts[pts.length - 1]; ends.push({ x: X(lp.k) + 9, y: Y(lp.mean) + 4, t: sr.end }); }
     });
+    // end labels: push apart vertically so close lines stay readable
+    ends.sort(function (a, b) { return a.y - b.y; });
+    for (var ei = 1; ei < ends.length; ei++) if (ends[ei].x === ends[ei - 1].x && ends[ei].y < ends[ei - 1].y + 13) ends[ei].y = ends[ei - 1].y + 13;
+    ends.forEach(function (e) { s += '<text class="endlab" x="' + e.x + '" y="' + e.y + '">' + esc(e.t) + '</text>'; });
     box.innerHTML = '<svg class="chart" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(spec.aria) + '">' + s + '</svg>' +
       '<div class="legend">' + spec.series.map(function (sr) { return '<span><i class="' + sr.cls + '"></i>' + esc(sr.label) + '</span>'; }).join('') +
       (spec.base != null ? '<span><i class="basekey"></i>' + esc(spec.baseLabel || 'No reservoir') + '</span>' : '') + '</div>';
@@ -483,6 +499,117 @@
     }
   }
   new ResizeObserver(function () { if (runs.length) renderExp(); }).observe($('liveChart'));
+
+  // ============================================================ memory test tab (Core.runMemory, not part of the Python build)
+  // Same engine; the readout sees only the final state, read after k moments of silence. Fixed settings, chosen in a Node
+  // prototype before this tab was built: the effect is clear with these and a run takes well under a minute.
+  var MEM = { radii: [0.1, 0.3, 0.5, 0.7, 0.9, 1.0, 1.2, 1.5], silences: [0, 10, 20, 40], n: 100, leak: 1, density: 0.1, inputScale: 1, seeds: 3 };
+  var MEM_CLS = ['s-m0', 's-m1', 's-m2', 's-m3'];
+  var memRuns = [];
+
+  function selectTab(mem, focus) {
+    $('tabMain').setAttribute('aria-selected', !mem); $('tabMem').setAttribute('aria-selected', mem);
+    $('tabMain').tabIndex = mem ? -1 : 0; $('tabMem').tabIndex = mem ? 0 : -1;
+    $('panelMain').hidden = mem; $('panelMem').hidden = !mem;
+    if (focus) $(mem ? 'tabMem' : 'tabMain').focus();
+    if (mem) renderMem(); else if (runs.length) renderExp();
+  }
+  $('tabMain').onclick = function () { selectTab(false); };
+  $('tabMem').onclick = function () { selectTab(true); };
+  $('tabMain').parentNode.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft' || e.key === 'Home') { e.preventDefault(); selectTab(false, true); }
+    else if (e.key === 'ArrowRight' || e.key === 'End') { e.preventDefault(); selectTab(true, true); }
+  });
+
+  function syncMem() {
+    Array.prototype.forEach.call($('mSeeds').children, function (b) { b.setAttribute('aria-checked', +b.getAttribute('data-v') === MEM.seeds); });
+    var count = MEM.seeds * MEM.radii.length, t = count * 1.9;   // about 1.9 s per reservoir (measured: 3 seeds took 44 s in the browser)
+    $('mEstimate').textContent = count + ' reservoirs, about ' + Math.round(t / 5) * 5 + ' seconds on a laptop.' +
+      (MEM.seeds > 1 ? ' The chart fills in one pass over all radii per seed, so a first full picture appears after about ' + Math.round(t / MEM.seeds / 5) * 5 + ' seconds.' : '');
+  }
+  $('mSeeds').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b || busy()) return;
+    MEM.seeds = +b.getAttribute('data-v'); syncMem();
+  });
+  $('mRunBtn').onclick = function () { runMem(); };
+  $('mStopBtn').onclick = function () { if (job && job.src === 'mem') stopJob(); };
+
+  function runMem() {
+    if (!data || busy()) return;
+    var c = clone(MEM);
+    var run = { cfg: c, rows: {}, ctrl: {}, base: null, done: 0, total: c.seeds * c.radii.length, t0: Date.now(), status: 'running', err: null, id: memRuns.length + 1 };
+    memRuns.push(run);
+    job = { src: 'mem', run: run, onMsg: function (m) {
+      if (m.type === 'mbaseline') run.base = m;
+      else if (m.type === 'mpoint') {
+        m.accs.forEach(function (a) { var key = a.silence + '|' + m.rho; (run.rows[key] = run.rows[key] || [])[m.seed] = a.acc; });
+        (run.ctrl[m.rho] = run.ctrl[m.rho] || [])[m.seed] = m.ctrl.acc;
+        run.done++;
+      } else if (m.type === 'done') { run.status = 'done'; run.ms = Date.now() - run.t0; }
+      else if (m.type === 'error') { run.status = 'error'; run.err = m.text; run.ms = Date.now() - run.t0; }
+      if (m.type === 'done' || m.type === 'error') { job = null; setBusy(); }
+      renderMem();
+    } };
+    worker.postMessage({ cmd: 'memory', cfg: { radii: c.radii, silences: c.silences, seeds: c.seeds, n: c.n, leak: c.leak, density: c.density, inputScale: c.inputScale } });
+    setBusy(); renderMem();
+  }
+
+  function memStats(arr) { var a = (arr || []).filter(function (v) { return v != null; }); return a.length ? { mean: Core.mean(a) * 100, std: Core.std(a) * 100, all: a } : null; }
+  function memSeries(run, get, label, cls, end) {
+    var pts = [], dots = [];
+    run.cfg.radii.forEach(function (r) {
+      var st = memStats(get(r)); if (!st) return;
+      st.all.forEach(function (a) { dots.push({ k: r, y: a * 100 }); });
+      pts.push({ k: r, mean: st.mean, std: st.std });
+    });
+    return { label: label, cls: cls, points: pts, dots: dots, end: end };
+  }
+  function renderMem() {
+    var run = memRuns[memRuns.length - 1], box = $('mChart');
+    syncMem();
+    if (!run) {
+      $('mTitle').textContent = 'No run yet';
+      $('mCfg').textContent = data ? 'Press Run memory test. The chart will be drawn from what the run returns.' : 'Waiting for the dataset to load…';
+      box.innerHTML = '<div class="empty"><svg viewBox="0 0 200 90" aria-hidden="true"><path d="M10 80 L190 80 M10 10 L10 80" class="ax"/><path d="M20 70 L70 40 L110 22 L150 30 L180 55" class="ghost"/></svg><p>Results will appear here after you run the memory test.</p></div>';
+      $('mStats').innerHTML = ''; $('mNote').textContent = ''; $('mProg').hidden = true; return;
+    }
+    var c = run.cfg;
+    var st = run.status === 'running' ? 'running, ' + run.done + ' of ' + run.total + ' reservoirs' : run.status === 'done' ? 'finished in ' + (run.ms / 1000).toFixed(1) + ' s' : run.status === 'stopped' ? 'stopped after ' + run.done + ' of ' + run.total : 'failed';
+    $('mTitle').textContent = 'Memory run ' + run.id + ', ' + st;
+    $('mCfg').textContent = 'Radius ' + fmtList(c.radii) + ' · silence ' + fmtList(c.silences) + ' moments · final state only · ' + c.n + ' neurons · leak ' + c.leak +
+      ' · density ' + c.density + ' · ' + c.seeds + ' seed' + (c.seeds > 1 ? 's (0–' + (c.seeds - 1) + ')' : ' (0)') + ' per radius' + (data && data.synthetic ? ' · SYNTHETIC data' : '');
+    $('mProg').hidden = run.status !== 'running'; $('mProgBar').style.width = (run.done / run.total * 100) + '%';
+    if (run.status === 'error') { box.innerHTML = '<div class="empty err"><p>The run failed: ' + esc(run.err) + '</p><p>Nothing is drawn for a failed run. Try again, or reload the page.</p></div>'; $('mStats').innerHTML = ''; $('mNote').textContent = ''; return; }
+    if (!run.done) { box.innerHTML = '<div class="empty"><p>Building the first reservoir…</p></div>'; $('mStats').innerHTML = ''; $('mNote').textContent = ''; return; }
+    var series = c.silences.map(function (k, i) {
+      return memSeries(run, function (r) { return run.rows[k + '|' + r]; }, k ? k + ' silent moments, final state' : 'No silence, final state', MEM_CLS[i] || 's-m3', String(k));
+    });
+    series.push(memSeries(run, function (r) { return run.ctrl[r]; }, 'Control: main setup (average + final state, no silence)', 's-ctrl', 'ctrl'));
+    chart({ box: box, kind: 'noise', series: series, keys: c.radii, noVals: true, endLabels: true, vline: { k: 1, label: 'radius 1' },
+            base: run.base ? run.base.acc * 100 : null, baseText: run.base ? 'no reservoir, last moment: ' + pct(run.base.acc) : null,
+            baseLabel: 'No reservoir (last moment only, no silence)', xLabel: 'spectral radius (' + c.n + ' neurons, leak ' + c.leak + ')', aria: 'Memory test accuracy against spectral radius, memory run ' + run.id });
+    // headline numbers, from this run only
+    var kMax = c.silences[c.silences.length - 1], best = null, s = '', lastR = c.radii[c.radii.length - 1];
+    c.radii.forEach(function (r) { var m = memStats(run.rows[kMax + '|' + r]); if (m && (!best || m.mean > best.m.mean)) best = { r: r, m: m }; });
+    if (best) s += '<div><b class="g">' + best.m.mean.toFixed(1) + '%</b><span>best with ' + kMax + ' silent moments:<br>radius ' + best.r + '</span></div>';
+    var hiR = memStats(run.rows[kMax + '|' + lastR]), loR = memStats(run.rows[kMax + '|' + c.radii[0]]);
+    if (loR) s += '<div><b>' + loR.mean.toFixed(1) + '%</b><span>' + kMax + ' silent moments,<br>radius ' + c.radii[0] + '</span></div>';
+    if (hiR && best && best.r !== lastR) s += '<div><b>' + hiR.mean.toFixed(1) + '%</b><span>' + kMax + ' silent moments,<br>radius ' + lastR + '</span></div>';
+    var cm = c.radii.map(function (r) { var m = memStats(run.ctrl[r]); return m && m.mean; }).filter(function (v) { return v != null; });
+    if (cm.length) s += '<div><b>' + Math.min.apply(null, cm).toFixed(1) + '–' + Math.max.apply(null, cm).toFixed(1) + '%</b><span>control, across ' + (cm.length === c.radii.length ? 'all radii' : cm.length + ' radii so far') + '</span></div>';
+    $('mStats').innerHTML = s;
+    // plain-language reading of this run
+    var peaks = c.silences.map(function (k) {
+      var b = null; c.radii.forEach(function (r) { var m = memStats(run.rows[k + '|' + r]); if (m && (!b || m.mean > b.mean)) b = { r: r, mean: m.mean }; });
+      return b ? (k ? k + ' silent' : 'no silence') + ' → radius ' + b.r : null;
+    }).filter(Boolean);
+    var one = 100 * Core.TEST_COUNTS[0] / 370, sawOne = false;
+    Object.keys(run.rows).forEach(function (key) { var m = memStats(run.rows[key]); if (m && Math.abs(m.mean - one) < 1e-9 && m.std < 1e-9) sawOne = true; });
+    $('mNote').textContent = 'Best radius in this run: ' + peaks.join(' · ') + '.' +
+      (sawOne ? ' ' + one.toFixed(1) + '% (31 of 370) means the echo had faded to almost nothing, so the readout gave the same answer, speaker 1, for every recording.' : '') +
+      ' Without a reservoir the readout would see only the silence, so with any silence it would be stuck giving one answer for everything.';
+  }
+  new ResizeObserver(function () { if (memRuns.length && !$('panelMem').hidden) renderMem(); }).observe($('mChart'));
 
   // ---- terminal
   var out = $('out'), inp = $('cmd');
@@ -743,7 +870,7 @@
 
   // ============================================================ start
   async function boot() {
-    syncControls(); syncSeg(); setBusy(); renderExp();
+    syncControls(); syncSeg(); setBusy(); renderExp(); renderMem();
     tLn('Brainoware Reservoir Lab: same engine and same random numbers as my Python build.', 'bold');
     await loadRef();
     renderFindings(); renderVerify(); estimate();

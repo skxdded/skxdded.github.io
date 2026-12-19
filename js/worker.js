@@ -21,6 +21,8 @@ self.onmessage = function (e) {
       Core.runExperiment(P, m.cfg, emit);
     } else if (m.cmd === 'noise') {
       Core.runNoise(P, m.cfg, emit);
+    } else if (m.cmd === 'memory') {
+      Core.runMemory(P, m.cfg, emit);
     }
   } catch (err) {
     emit({ type: 'error', text: String(err && err.message || err) });

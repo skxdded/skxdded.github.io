@@ -65,7 +65,7 @@ select option { color: #0b0b0b; background: #fff; }
 input[type=range] { accent-color: var(--green); width: 100%; height: 28px; margin: 0; }
 .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 999px; background: var(--soft); }
 .seg button { min-height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: 600 0.86rem var(--body); cursor: pointer; }
-.seg button[aria-checked=true], .seg button[aria-pressed=true] { background: var(--bg); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.seg button[aria-checked=true], .seg button[aria-pressed=true], .seg button[aria-selected=true] { background: var(--bg); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 .seg.small button { min-height: 32px; padding: 0 12px; font-size: 0.8rem; }
 
 /* top bar */
@@ -171,6 +171,15 @@ details.adv > summary::before { width: 20px; height: 20px; font-size: 13px; }
 details.adv fieldset:last-child { border-bottom: 0; }
 .run { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 18px 0 10px; }
 .output { display: flex; flex-direction: column; gap: 14px; }
+.band > .tabs { display: flex; width: fit-content; max-width: 100%; margin: 0 auto clamp(22px, 3vw, 32px) max(0px, calc((100% - var(--max)) / 2)); }
+.tabs button { min-height: 44px; padding: 6px 18px; font-size: 0.92rem; line-height: 1.25; border-radius: 22px; }
+.memtext { gap: 0; }
+.memtext section { padding: 0 0 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.memtext section h3 { font-size: 1rem; }
+.memtext section p { font-size: 0.93rem; color: var(--muted); }
+.memtext section b { color: var(--ink); }
+.memtext fieldset:first-of-type { padding-top: 0; }
+.memtext .seg { align-self: flex-start; }
 .runhead { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
 .runhead h3 { font-size: 1.2rem; }
 .cfg { font-size: 0.88rem; color: var(--muted); margin-top: 4px; }
@@ -206,7 +215,15 @@ svg.chart .err { stroke-width: 2; }
 svg.chart .s-live { stroke: var(--green); fill: var(--green); }
 svg.chart .s-alt { stroke: var(--ink); fill: var(--ink); }
 svg.chart .s-prev { stroke: var(--off); fill: var(--off); }
-svg.chart .line.s-live, svg.chart .line.s-alt, svg.chart .line.s-prev { fill: none; }
+svg.chart .s-m0 { stroke: color-mix(in srgb, var(--green) 42%, var(--bg)); fill: color-mix(in srgb, var(--green) 42%, var(--bg)); }
+svg.chart .s-m1 { stroke: color-mix(in srgb, var(--green) 64%, var(--bg)); fill: color-mix(in srgb, var(--green) 64%, var(--bg)); }
+svg.chart .s-m2 { stroke: color-mix(in srgb, var(--green) 84%, var(--bg)); fill: color-mix(in srgb, var(--green) 84%, var(--bg)); }
+svg.chart .s-m3 { stroke: var(--green); fill: var(--green); }
+svg.chart .s-ctrl { stroke: var(--ink); fill: var(--ink); }
+svg.chart .line.s-live, svg.chart .line.s-alt, svg.chart .line.s-prev, svg.chart .line.s-m0, svg.chart .line.s-m1, svg.chart .line.s-m2, svg.chart .line.s-m3, svg.chart .line.s-ctrl { fill: none; }
+svg.chart .line.s-ctrl { stroke-width: 2; stroke-dasharray: 1 5; stroke-linecap: round; }
+svg.chart .vline { stroke: var(--off); stroke-width: 1; stroke-dasharray: 3 4; }
+svg.chart .endlab { font-weight: 600; fill: var(--ink); }
 svg.chart .line.s-prev { stroke-dasharray: 2 5; }
 svg.chart .dot { fill-opacity: 0.3; stroke: none; }
 svg.chart .mean { stroke: var(--bg); stroke-width: 2; }
@@ -215,6 +232,10 @@ svg.chart .mean { stroke: var(--bg); stroke-width: 2; }
 .legend i.s-alt { border-color: var(--ink); }
 .legend i.s-prev { border-top: 3px dotted var(--off); }
 .legend i.basekey { border-top: 2px dashed var(--ink); }
+.legend i.s-m0 { border-color: color-mix(in srgb, var(--green) 42%, var(--bg)); }
+.legend i.s-m1 { border-color: color-mix(in srgb, var(--green) 64%, var(--bg)); }
+.legend i.s-m2 { border-color: color-mix(in srgb, var(--green) 84%, var(--bg)); }
+.legend i.s-ctrl { border-top: 3px dotted var(--ink); }
 
 /* terminal */
 .term { background: var(--term-bg); border-radius: 16px; overflow: hidden; color: var(--term-fg); margin-top: 6px; }
@@ -331,4 +352,6 @@ footer b { color: var(--ink); }
   .terms dd { margin-bottom: 10px; }
   .sgrid td { min-width: 0; padding: 0 4px; height: 36px; font-size: 0.74rem; }
   .sgrid th { font-size: 0.72rem; }
+  .band > .tabs { width: 100%; }
+  .tabs button { flex: 1 1 0; padding: 6px 12px; font-size: 0.86rem; }
 }
